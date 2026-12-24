@@ -47,6 +47,71 @@ function timeLabel(value: string) {
   return date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 }
 
+let localPuterRequestActive = false;
+const PUTER_REQUEST_LOCK = "peraia:puter-gemini-request";
+const PUTER_MIN_REQUEST_GAP_MS = 1_000;
+
+async function withPuterRequestGuard<T>(request: () => Promise<T>): Promise<T> {
+  const execute = async () => {
+    if (localPuterRequestActive) {
+      throw new Error("A Gemini response is already running in this tab. Please wait for it to finish.");
+    }
+    localPuterRequestActive = true;
+    try {
+      let lastRequestAt = 0;
+      try {
+        lastRequestAt = Number(window.localStorage.getItem(PUTER_REQUEST_LOCK) || 0);
+      } catch {
+        // Storage may be disabled; the Web Lock still serializes supported browsers.
+      }
+      const waitMs = Math.max(0, PUTER_MIN_REQUEST_GAP_MS - (Date.now() - lastRequestAt));
+      if (waitMs > 0) await new Promise<void>(resolve => window.setTimeout(resolve, waitMs));
+      try {
+        window.localStorage.setItem(PUTER_REQUEST_LOCK, String(Date.now()));
+      } catch {
+        // Rate limiting is still enforced by Puter when browser storage is unavailable.
+      }
+      return await request();
+    } finally {
+      localPuterRequestActive = false;
+    }
+  };
+
+  // The exclusive origin-wide lock also prevents two Peraia tabs from generating
+  // at the same time. A one-second minimum gap stays well below Puter's free-tier
+  // rolling-window limit; Puter remains the authoritative quota enforcer.
+  if (navigator.locks?.request) {
+    return navigator.locks.request(
+      PUTER_REQUEST_LOCK,
+      { mode: "exclusive", ifAvailable: true },
+      lock => {
+        if (!lock) {
+          throw new Error("Another Peraia tab is using Gemini. Wait for that response to finish, then try again.");
+        }
+        return execute();
+      },
+    );
+  }
+  return execute();
+}
+
+function friendlyPuterError(error: unknown): string {
+  const raw = error instanceof Error
+    ? error.message
+    : String((error as { message?: unknown; code?: unknown } | null)?.message || error || "Puter request failed.");
+  const detail = raw.toLowerCase();
+  if (/(402|insufficient_funds|subscription_required|credit.*(empty|spent|limit)|quota.*(exhaust|limit))/.test(detail)) {
+    return "Your Puter AI allowance is exhausted or this model request requires a paid plan. Check your Puter account's usage or plan, then retry. Peraia will not switch to another model provider.";
+  }
+  if (/(429|too_many_requests|upstream_rate_limited|rate.?limit|concurrent.?request)/.test(detail)) {
+    return "Puter is rate-limiting this account right now. Wait a little before sending another message. Peraia allows only one Gemini generation at a time in this browser and spaces requests apart.";
+  }
+  if (/(401|403|unauthorized|not_signed_in|authentication)/.test(detail)) {
+    return "Your Puter authorization may have expired. Reconnect your Puter account, then try again.";
+  }
+  return raw;
+}
+
 function App() {
   const [user, setUser] = useState<User | null>(null);
   const [setupRequired, setSetupRequired] = useState(false);
@@ -280,24 +345,27 @@ function App() {
           content: String(item.text || item.content || ""),
         })),
       ];
-      const stream = await p.ai.chat(promptMessages, false, {
-        model: MODEL,
-        provider: "google",
-        fallback: false,
-        stream: true,
-        temperature: 0.78,
-        max_tokens: 560,
-      });
-      let answer = "";
-      for await (const part of stream) {
-        if (part.type === "error") throw new Error(part.message || "Gemini returned a streaming error.");
-        if (part.type === "text" && part.text) {
-          answer += part.text;
-          setStreamingText(answer);
+      const answer = await withPuterRequestGuard(async () => {
+        const stream = await p.ai.chat(promptMessages, false, {
+          model: MODEL,
+          provider: "google",
+          fallback: false,
+          stream: true,
+          temperature: 0.78,
+          max_tokens: 560,
+        });
+        let generated = "";
+        for await (const part of stream) {
+          if (part.type === "error") throw new Error(part.message || "Gemini returned a streaming error.");
+          if (part.type === "text" && part.text) {
+            generated += part.text;
+            setStreamingText(generated);
+          }
         }
-      }
-      answer = answer.trim();
-      if (!answer) throw new Error("Gemini returned an empty response. Please try again.");
+        const result = generated.trim();
+        if (!result) throw new Error("Gemini returned an empty response. Please try again.");
+        return result;
+      });
       const completed = await api<{ assistantMessage: { id: string; text: string; time: string } }>("/puter-chat/complete", {
         method: "POST",
         body: JSON.stringify({
@@ -318,7 +386,7 @@ function App() {
       setMessages(current => [...current.filter(m => m.id !== localUser.id), userRow, assistantRow]);
       setMemories((await api<{ memories: Memory[] }>("/memory")).memories || []);
     } catch (error) {
-      setPageError(error instanceof Error ? error.message : "Peraia could not complete that reply.");
+      setPageError(friendlyPuterError(error));
       // Keep the user message visible; it has already been saved by /prepare when that call succeeded.
     } finally {
       setSending(false); setStreamingText("");
