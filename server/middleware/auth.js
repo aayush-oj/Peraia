@@ -4,7 +4,14 @@ const config = require('../config');
 
 async function requireAuth(req, res, next) {
   const header = String(req.headers.authorization || '');
-  const token = header.startsWith('Bearer ') ? header.slice(7) : '';
+  let token = header.startsWith('Bearer ') ? header.slice(7) : '';
+  if (!token) {
+    const cookie = String(req.headers.cookie || '').split(';').map(value => value.trim());
+    const sessionCookie = cookie.find(value => value.startsWith('peraia_session='));
+    if (sessionCookie) {
+      try { token = decodeURIComponent(sessionCookie.slice('peraia_session='.length)); } catch { token = ''; }
+    }
+  }
   if (!token) return res.status(401).json({ error: 'Authentication required' });
 
   try {

@@ -1,3 +1,95 @@
+# Peraia — Web-first AI Companion
+
+Peraia is moving to a browser-first product. The original Expo/React Native client remains in the repository for compatibility; the primary new experience lives in `web/`.
+
+## Web architecture
+
+```text
+Browser (React + Vite)
+  ├── Peraia email/password session (HttpOnly cookie)
+  ├── Puter.js account authorization (separate user consent)
+  └── Google Gemini 3.5 Flash-Lite through Puter.js
+             │
+             ├── Browser -> Puter: AI inference, user-pays allowance
+             │              Google provider is pinned; fallback=false
+             │
+             └── Browser -> Peraia API (authenticated)
+                            └── SQLite (single server database)
+                                ├── one canonical lifetime conversation per user
+                                ├── every user/assistant message
+                                ├── long-term and semantic memories
+                                ├── companion world state / events / goals
+                                └── separate consent-gated training_records
+```
+
+Peraia never stores a Gemini API key. Each person authorizes their own Puter account in the browser. Puter manages AI access and applies its per-account allowance and billing. The allowance is not unlimited or guaranteed to remain free; a user may need to upgrade or pay after the allowance is exhausted.
+
+### Gemini-only model policy
+
+The browser is pinned to `google/gemini-3.5-flash-lite`, with `provider: "google"` and `fallback: false`. If Google does not serve the requested model, Peraia displays an error rather than silently sending the conversation to another AI provider.
+
+Gemini 2.5 Flash-Lite is not selected for a new launch because Google's lifecycle schedule lists its retirement on October 20, 2026. Gemini 3.5 Flash-Lite is the current cost-efficient Flash-Lite successor selected for this build.
+
+### Privacy and storage
+
+- Peraia's server database is the source of truth for conversation history and companion memory. Puter KV is not used for the canonical chat archive.
+- Each authenticated database query is scoped by the Peraia user ID. A unique mapping provides one lifetime conversation per user.
+- The migration consolidates existing conversation messages into the user's canonical lifetime conversation without deleting message rows.
+- Training copies are stored in a separate `training_records` table only after explicit opt-in. Consent is off by default. Revoking consent deletes the user's separate training copies while retaining private chat history.
+- The authenticated web session uses an HttpOnly cookie. The frontend does not persist a bearer session token in localStorage.
+- Puter authorization is separate from Peraia account authentication. Users must authorize both services once.
+
+### Companion behavior
+
+The selected companion style is stored in the user's profile: friend, affectionate companion, mentor, or calm listener. Peraia stays transparent that it is AI; expressive style must never become claims of human consciousness, possessiveness, jealousy, guilt, or pressure to reply. Responses are tuned for short, complete, natural conversation and one useful follow-up question when appropriate.
+
+Proactive check-ins are opt-in and rate-limited (maximum two/day, with cooldown and quiet-hour checks). This build does not promise continuous unsupervised conversations or a web push delivery channel when the browser is closed. Background web notifications require a separate VAPID/Web Push subscription flow and production testing.
+
+## Run the web app
+
+1. Install the API dependencies:
+
+   ```bash
+   npm install
+   npm --prefix server install
+   ```
+
+2. Install the browser app:
+
+   ```bash
+   npm --prefix web install
+   ```
+
+3. Start the backend in one terminal:
+
+   ```bash
+   npm run server
+   ```
+
+4. Start the browser app in another terminal:
+
+   ```bash
+   npm run web
+   ```
+
+5. Open `http://localhost:5173`.
+
+For deployment, set `VITE_API_BASE_URL` in the web build environment. On the backend set:
+- `NODE_ENV=production`
+- `AUTH_SECRET` to a long random secret
+- `WEB_ORIGINS` to the exact frontend origin(s), comma-separated
+- `PERAIA_COOKIE_SAME_SITE=lax` when frontend and API share the same site; use `none` only with HTTPS and a deliberate cross-site cookie deployment.
+
+Build with `npm run build:web`; preview with `npm run preview:web`.
+
+## Database and launch-readiness boundary
+
+SQLite remains the current database because it is the existing Peraia source of truth. It is suitable for local development and a single-instance pilot, not a high-availability multi-instance production launch. Before public market launch, migrate the data layer to managed PostgreSQL, configure encrypted backups and restore drills, TLS, monitoring, abuse controls, data-retention and deletion workflows, and complete an independent privacy/security review.
+
+Puter's User-Pays model means users cover their own AI usage. Peraia does not need to buy or configure a Gemini API key, but it cannot promise unlimited free model usage.
+
+---
+
 # Peraia — SQLite Edition
 
 Peraia is an Expo/React Native AI companion with account-based conversations, four-question onboarding, persistent memory, emotion-aware responses, proactive check-ins, and automatic AI-provider failover.

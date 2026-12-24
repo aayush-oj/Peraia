@@ -491,3 +491,13 @@ CREATE INDEX IF NOT EXISTS idx_companion_threads_user_status ON companion_thread
 CREATE INDEX IF NOT EXISTS idx_companion_beliefs_user_active ON companion_beliefs(user_id,is_active,updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_companion_routines_user_status ON companion_routines(user_id,status,updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_assistant_commitments_user_status ON assistant_commitments(user_id,status,trigger_at);
+
+
+-- Hash-only association prevents one Puter identity from being shared across Peraia accounts.
+CREATE TABLE IF NOT EXISTS puter_user_links (
+  user_id INTEGER PRIMARY KEY,
+  puter_user_hash TEXT NOT NULL UNIQUE,
+  display_name TEXT,
+  linked_at TEXT NOT NULL,
+  FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+);

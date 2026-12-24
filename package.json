@@ -5,7 +5,7 @@
   "main": "index.js",
   "scripts": {
     "start": "expo start --lan",
-    "web": "expo start --web",
+    "web": "npm --prefix web run dev",
     "android": "expo start --android",
     "ios": "expo start --ios",
     "typecheck": "tsc --noEmit",
@@ -13,7 +13,10 @@
     "server:install": "npm --prefix server install",
     "verify:ui": "node scripts/verify-ui-deps.js",
     "verify:expo": "node scripts/verify-expo-entry.js",
-    "install:clean": "node scripts/clean-install.js"
+    "install:clean": "node scripts/clean-install.js",
+    "build:web": "npm --prefix web run build",
+    "preview:web": "npm --prefix web run preview",
+    "install:web": "npm --prefix web install"
   },
   "dependencies": {
     "@react-native-async-storage/async-storage": "2.2.0",

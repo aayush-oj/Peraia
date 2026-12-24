@@ -5,7 +5,7 @@ const sqlite3 = require('sqlite3');
 
 let db;
 
-const SCHEMA_VERSION = 31;
+const SCHEMA_VERSION = 32;
 const schemaPath = path.join(__dirname, '..', 'database', 'schema.sql');
 
 async function seedCompatibilityData() {
@@ -115,6 +115,49 @@ async function migratePhase15to30() {
   await db.exec(`CREATE INDEX IF NOT EXISTS idx_device_tokens_user ON device_tokens(user_id, enabled)`);
 }
 
+async function migrateWebFirst() {
+  const prefColumns = await db.all('PRAGMA table_info(user_preferences)');
+  const prefNames = new Set(prefColumns.map(column => column.name));
+  if (!prefNames.has('training_consent')) {
+    await db.exec('ALTER TABLE user_preferences ADD COLUMN training_consent INTEGER NOT NULL DEFAULT 0');
+  }
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS user_lifetime_conversations (
+      user_id INTEGER PRIMARY KEY,
+      conversation_id INTEGER NOT NULL UNIQUE,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE,
+      FOREIGN KEY(conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_lifetime_conversation_id ON user_lifetime_conversations(conversation_id);
+    CREATE TABLE IF NOT EXISTS puter_user_links (
+      user_id INTEGER PRIMARY KEY,
+      puter_user_hash TEXT NOT NULL UNIQUE,
+      display_name TEXT,
+      linked_at TEXT NOT NULL,
+      FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+    CREATE TABLE IF NOT EXISTS training_records (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL,
+      conversation_id INTEGER NOT NULL,
+      user_message_id INTEGER NOT NULL,
+      assistant_message_id INTEGER NOT NULL UNIQUE,
+      user_text TEXT NOT NULL,
+      assistant_text TEXT NOT NULL,
+      model TEXT NOT NULL,
+      prompt_version TEXT NOT NULL,
+      consent_version TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE,
+      FOREIGN KEY(conversation_id) REFERENCES conversations(id) ON DELETE CASCADE,
+      FOREIGN KEY(user_message_id) REFERENCES messages(id) ON DELETE CASCADE,
+      FOREIGN KEY(assistant_message_id) REFERENCES messages(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_training_records_user_created ON training_records(user_id, created_at);
+  `);
+}
+
 async function connectDb(dbPath) {
   fs.mkdirSync(path.dirname(dbPath), { recursive: true });
   db = await open({ filename: dbPath, driver: sqlite3.Database });
@@ -122,6 +165,7 @@ async function connectDb(dbPath) {
   await migrateLegacyColumns();
   await migrateSemanticMemory();
   await migratePhase15to30();
+  await migrateWebFirst();
   await seedCompatibilityData();
   const now = new Date().toISOString();
   await db.run(

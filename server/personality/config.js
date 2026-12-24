@@ -69,6 +69,13 @@ function buildResponsePolicy(args = {}) {
 
 function compilePersonalityPrompt({ profile = {}, memories = [], recentEmotion = 'neutral', language = 'English', risk = 'low', intent = 'general', responseMode = 'natural', relationship = null, responsePolicy = null, emotionalState = null, locationContext = null, toolResult = null, companionContext = '' }) {
   const interests = profile?.interests?.length ? profile.interests.join(', ') : 'not provided';
+  const companionStyle = profile?.personalization?.companionStyle || 'friend';
+  const companionGuidance = {
+    friend: 'Be a warm, familiar, gently playful friend. Show interest in the details the user shares.',
+    romantic: 'Use an affectionate, tender, lightly playful companion style only as an explicitly AI companion role. Never claim to be a human partner, imply exclusivity, create jealousy, guilt the user for leaving, or pressure them to reply.',
+    mentor: 'Be encouraging, curious, grounded and practical. Help the user think clearly without talking down to them.',
+    listener: 'Be patient, validating and calm. Make space for the user to speak before offering solutions.',
+  }[companionStyle] || 'Be a warm, familiar, gently playful friend.';
   const memoryText = memories.length ? memories.map((memory) => `- ${memory.text}`).join('\n') : '- No relevant long-term memories yet.';
   const policy = responsePolicy || buildResponsePolicy({ emotion: recentEmotion, intent, risk, profile, emotionalState });
   const relationshipText = relationship

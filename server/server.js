@@ -8,7 +8,6 @@ const profileRoutes = require('./routes/profile');
 const conversationRoutes = require('./routes/conversations');
 const memoryRoutes = require('./routes/memory');
 const emotionRoutes = require('./routes/emotion');
-const chatRoutes = require('./routes/chat');
 const checkinRoutes = require('./routes/checkins');
 const systemRoutes = require('./routes/system');
 const relationshipRoutes = require('./routes/relationship');
@@ -16,6 +15,9 @@ const settingsRoutes = require('./routes/settings');
 const privacyRoutes = require('./routes/privacy');
 const agentRoutes = require('./routes/agent');
 const notificationRoutes = require('./routes/notifications');
+const puterChatRoutes = require('./routes/puterChat');
+const trainingRoutes = require('./routes/training');
+const puterLinkRoutes = require('./routes/puterLink');
 const { runWorker } = require('./notifications/service');
 const { evaluateUser } = require('./proactive/engine');
 const { scheduleNotification } = require('./notifications/service');
@@ -25,7 +27,15 @@ const { updateConversationTimestamp } = require('./repositories/conversations');
 function createApp() {
   const app = express();
   app.disable('x-powered-by');
-  app.use(cors({ origin: true }));
+  const allowedOrigins = String(process.env.WEB_ORIGINS || 'http://localhost:5173,http://127.0.0.1:5173')
+    .split(',').map(value => value.trim()).filter(Boolean);
+  app.use(cors({
+    origin(origin, callback) {
+      if (!origin || process.env.NODE_ENV !== 'production' || allowedOrigins.includes(origin)) return callback(null, true);
+      return callback(new Error('Origin is not allowed by the Peraia API.'));
+    },
+    credentials: true,
+  }));
   app.use((req, res, next) => {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -41,7 +51,10 @@ function createApp() {
   app.use('/conversations', conversationRoutes);
   app.use('/memory', memoryRoutes);
   app.use('/emotion', emotionRoutes);
-  app.use('/chat', chatRoutes);
+  app.use('/chat', (req, res) => res.status(410).json({ error: 'The legacy direct-provider chat endpoint is retired. Use the Peraia web client and Puter-authenticated Gemini endpoint.' }));
+  app.use('/puter-chat', puterChatRoutes);
+  app.use('/training', trainingRoutes);
+  app.use('/puter-link', puterLinkRoutes);
   app.use('/check-in', checkinRoutes);
   app.use('/relationship', relationshipRoutes);
   app.use('/settings', settingsRoutes);

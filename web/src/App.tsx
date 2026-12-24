@@ -1,0 +1,371 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  ArrowDown, ArrowUpRight, Brain, Check, ChevronDown, CircleHelp, Clock3,
+  Heart, LogOut, Menu, MessageCircle, Moon, MoreHorizontal, Plus, Send,
+  Settings2, ShieldCheck, Sparkles, SquarePen, Sun, UserRound, X, Zap,
+} from "lucide-react";
+
+const API = (import.meta.env.VITE_API_BASE_URL || "http://localhost:8091").replace(/\/$/, "");
+const MODEL = "google/gemini-3.5-flash-lite";
+
+type User = { id: string; email: string; profile: Profile; onboarding?: { completed?: boolean } };
+type Profile = {
+  name: string; language: string; interests: string[]; communicationStyle: string;
+  companionshipGoals: string; notifications: boolean; proactiveCheckIns: boolean;
+  quietHours: string; quietMode: boolean; meetingMode: boolean; studyMode: boolean; sleepMode: boolean;
+  personalization: { lifeStage?: string; occupation?: string; about?: string; favoriteTopics?: string[]; companionStyle?: string };
+};
+type Message = { id: string; role: "user" | "peraia"; text: string; time: string; provider?: string };
+type Memory = { id: string; type: string; text: string; importance?: number; confidence?: number };
+type Conversation = { id: string; title: string; updatedAt: string };
+
+const emptyProfile: Profile = {
+  name: "", language: "English", interests: [], communicationStyle: "Warm and natural",
+  companionshipGoals: "A steady, thoughtful companion",
+  notifications: true, proactiveCheckIns: true, quietHours: "22:00-07:00",
+  quietMode: false, meetingMode: false, studyMode: false, sleepMode: false,
+  personalization: { companionStyle: "friend", favoriteTopics: [] },
+};
+
+async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const headers = new Headers(options.headers || {});
+  headers.set("Content-Type", "application/json");
+  headers.set("X-Peraia-Client", "web");
+  const response = await fetch(`${API}${path}`, {
+    ...options, headers, credentials: "include",
+  });
+  const raw = await response.text();
+  let data: any = {};
+  try { data = raw ? JSON.parse(raw) : {}; } catch { /* non-JSON response */ }
+  if (!response.ok) throw new Error(data?.error || `Request failed (${response.status})`);
+  return data as T;
+}
+
+function timeLabel(value: string) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+}
+
+function App() {
+  const [user, setUser] = useState<User | null>(null);
+  const [puterReady, setPuterReady] = useState(false);
+  const [puterUser, setPuterUser] = useState<{ username?: string; email?: string } | null>(null);
+  const [checking, setChecking] = useState(true);
+  const [mode, setMode] = useState<"login" | "register">("register");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authError, setAuthError] = useState("");
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [conversation, setConversation] = useState<Conversation | null>(null);
+  const [memories, setMemories] = useState<Memory[]>([]);
+  const [input, setInput] = useState("");
+  const [sending, setSending] = useState(false);
+  const [streamingText, setStreamingText] = useState("");
+  const [pageError, setPageError] = useState("");
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [memoryOpen, setMemoryOpen] = useState(false);
+  const [mobileSidebar, setMobileSidebar] = useState(false);
+  const [trainingConsent, setTrainingConsent] = useState(false);
+  const [trainingBusy, setTrainingBusy] = useState(false);
+  const [proactive, setProactive] = useState(true);
+  const [savingSettings, setSavingSettings] = useState(false);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const composerRef = useRef<HTMLTextAreaElement>(null);
+  const userProfile = user?.profile || emptyProfile;
+
+  const refreshPuter = useCallback(async () => {
+    const p = window.puter;
+    if (!p) { setPuterReady(false); return; }
+    setPuterReady(true);
+    if (p.auth.isSignedIn()) {
+      try { setPuterUser(await p.auth.getUser()); } catch { setPuterUser(null); }
+    } else setPuterUser(null);
+  }, []);
+
+  const loadWorkspace = useCallback(async () => {
+    const me = await api<{ user: User }>("/me");
+    setUser({ ...me.user, profile: { ...emptyProfile, ...me.user.profile, personalization: { ...emptyProfile.personalization, ...me.user.profile?.personalization } } });
+    const list = await api<{ conversations: Conversation[] }>("/conversations");
+    const current = list.conversations[0] || null;
+    setConversation(current);
+    if (current) {
+      const history = await api<{ messages: Message[] }>(`/conversations/${encodeURIComponent(current.id)}/messages`);
+      setMessages(history.messages || []);
+    } else setMessages([]);
+    const [memoryResult, trainingResult, settingsResult] = await Promise.all([
+      api<{ memories: Memory[] }>("/memory"),
+      api<{ enabled: boolean }>("/training/consent"),
+      api<{ settings: { proactiveMessages?: boolean } }>("/settings"),
+    ]);
+    setMemories(memoryResult.memories || []);
+    setTrainingConsent(Boolean(trainingResult.enabled));
+    setProactive(settingsResult.settings?.proactiveMessages !== false);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        await api("/me");
+        if (!active) return;
+        await loadWorkspace();
+        await refreshPuter();
+      } catch {
+        if (active) setUser(null);
+      } finally { if (active) setChecking(false); }
+    })();
+    const waitForPuter = window.setInterval(() => {
+      if (window.puter) { setPuterReady(true); window.clearInterval(waitForPuter); void refreshPuter(); }
+    }, 250);
+    return () => { active = false; window.clearInterval(waitForPuter); };
+  }, [loadWorkspace, refreshPuter]);
+
+  useEffect(() => {
+    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
+  }, [messages, streamingText]);
+
+  useEffect(() => {
+    if (!user || !puterUser) return;
+    const poll = window.setInterval(async () => {
+      try {
+        const response = await api<{ messages: Message[] }>(`/conversations/${encodeURIComponent(conversation?.id || "")}/messages`);
+        if (response.messages?.length) setMessages(response.messages);
+      } catch { /* the active tab refresh is best effort */ }
+    }, 45000);
+    return () => window.clearInterval(poll);
+  }, [user, puterUser, conversation?.id]);
+
+  async function authenticate() {
+    setAuthError("");
+    setAuthBusy(true);
+    try {
+      const result = await api<{ user: User }>(`/auth/${mode === "login" ? "login" : "register"}`, {
+        method: "POST", body: JSON.stringify({ email: email.trim().toLowerCase(), password }),
+      });
+      setUser(result.user);
+      await loadWorkspace();
+      await refreshPuter();
+    } catch (error) {
+      setAuthError(error instanceof Error ? error.message : "Unable to sign in.");
+    } finally { setAuthBusy(false); }
+  }
+
+  async function connectPuter() {
+    setPageError("");
+    try {
+      if (!window.puter) throw new Error("Puter.js is still loading. Refresh the page and try again.");
+      await window.puter.auth.signIn();
+      await refreshPuter();
+    } catch (error) {
+      setPageError(error instanceof Error ? error.message : "Puter authorization was not completed.");
+    }
+  }
+
+  async function disconnectPuter() {
+    try { await window.puter?.auth.signOut(); setPuterUser(null); }
+    catch (error) { setPageError(error instanceof Error ? error.message : "Unable to disconnect Puter."); }
+  }
+
+  async function signOut() {
+    try { await api("/auth/logout", { method: "POST", body: "{}" }); } catch { /* clear local UI either way */ }
+    setUser(null); setMessages([]); setConversation(null); setMemories([]);
+    setPuterUser(null); setPassword("");
+  }
+
+  async function sendMessage() {
+    const text = input.trim();
+    if (!text || sending || !user || !puterUser || !window.puter) return;
+    setInput(""); setSending(true); setStreamingText(""); setPageError("");
+    const localUser: Message = { id: `local-${Date.now()}`, role: "user", text, time: new Date().toISOString() };
+    setMessages(current => [...current, localUser]);
+    let prepared: any;
+    try {
+      prepared = await api("/puter-chat/prepare", {
+        method: "POST",
+        body: JSON.stringify({ message: text, clientMessageId: localUser.id }),
+      });
+      setConversation(prepared.conversation);
+      if (prepared.safetyReply) {
+        const safety: Message = { id: prepared.assistantMessageId, role: "peraia", text: prepared.safetyReply, time: prepared.assistantMessageTime || new Date().toISOString(), provider: "safety-policy" };
+        setMessages(current => [...current.slice(0, -1), { ...localUser, id: prepared.userMessageId }, safety]);
+        return;
+      }
+      const promptMessages = [
+        { role: "system" as const, content: prepared.systemPrompt },
+        ...(prepared.messages || []).map((item: any) => ({
+          role: item.role === "peraia" || item.role === "assistant" ? "assistant" as const : "user" as const,
+          content: String(item.text || item.content || ""),
+        })),
+      ];
+      const stream = await window.puter.ai.chat(promptMessages, {
+        model: MODEL,
+        provider: "google",
+        fallback: false,
+        stream: true,
+        temperature: 0.78,
+        max_tokens: 560,
+      });
+      let answer = "";
+      for await (const part of stream) {
+        if (part.type === "error") throw new Error(part.message || "Gemini returned a streaming error.");
+        if (part.type === "text" && part.text) {
+          answer += part.text;
+          setStreamingText(answer);
+        }
+      }
+      answer = answer.trim();
+      if (!answer) throw new Error("Gemini returned an empty response. Please try again.");
+      const completed = await api("/puter-chat/complete", {
+        method: "POST",
+        body: JSON.stringify({
+          conversationId: prepared.conversation.id,
+          userMessageId: prepared.userMessageId,
+          reply: answer,
+          model: MODEL,
+        }),
+      });
+      const userRow: Message = { ...localUser, id: prepared.userMessageId };
+      const assistantRow: Message = {
+        id: completed.assistantMessage.id,
+        role: "peraia",
+        text: completed.assistantMessage.text,
+        time: completed.assistantMessage.time,
+        provider: MODEL,
+      };
+      setMessages(current => [...current.filter(m => m.id !== localUser.id), userRow, assistantRow]);
+      setMemories((await api<{ memories: Memory[] }>("/memory")).memories || []);
+    } catch (error) {
+      setPageError(error instanceof Error ? error.message : "Peraia could not complete that reply.");
+      // Keep the user message visible; it has already been saved by /prepare when that call succeeded.
+    } finally {
+      setSending(false); setStreamingText("");
+      window.setTimeout(() => composerRef.current?.focus(), 30);
+    }
+  }
+
+  async function savePersona(value: string) {
+    if (!user) return;
+    const next = { ...user.profile, personalization: { ...user.profile.personalization, companionStyle: value } };
+    setSavingSettings(true);
+    try {
+      const result = await api<{ user: User }>("/profile", { method: "PUT", body: JSON.stringify({ profile: next }) });
+      setUser(current => current ? { ...current, profile: { ...current.profile, ...result.user.profile } } : current);
+    } catch (error) { setPageError(error instanceof Error ? error.message : "Unable to save persona."); }
+    finally { setSavingSettings(false); }
+  }
+
+  async function updateTraining(enabled: boolean) {
+    setTrainingBusy(true);
+    try {
+      await api("/training/consent", { method: "PUT", body: JSON.stringify({ enabled }) });
+      setTrainingConsent(enabled);
+    } catch (error) { setPageError(error instanceof Error ? error.message : "Unable to update training preference."); }
+    finally { setTrainingBusy(false); }
+  }
+
+  async function updateProactive(enabled: boolean) {
+    setSavingSettings(true);
+    try {
+      await api("/settings", { method: "PUT", body: JSON.stringify({ proactiveMessages: enabled }) });
+      setProactive(enabled);
+    } catch (error) { setPageError(error instanceof Error ? error.message : "Unable to update check-ins."); }
+    finally { setSavingSettings(false); }
+  }
+
+  const greeting = useMemo(() => {
+    const hour = new Date().getHours();
+    return hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
+  }, []);
+
+  if (checking) return <div className="boot"><div className="brand-mark">P</div><p>Preparing your space…</p></div>;
+
+  if (!user) return (
+    <main className="auth-shell">
+      <div className="auth-art">
+        <div className="orb orb-one"/><div className="orb orb-two"/>
+        <div className="auth-brand"><div className="brand-mark">P</div><span>peraia</span></div>
+        <div className="auth-copy"><span className="eyebrow">A LITTLE MORE HUMAN, A LITTLE LESS ALONE</span><h1>A space that<br/><em>remembers you.</em></h1><p>Thoughtful conversation, gentle continuity, and a companion that learns what matters to you.</p></div>
+        <div className="auth-foot"><span><ShieldCheck size={15}/> Your account. Your conversations. Your control.</span><span>01 / 03</span></div>
+      </div>
+      <section className="auth-panel">
+        <div className="auth-card">
+          <div className="small-mark"><Sparkles size={17}/></div>
+          <span className="eyebrow dark">WELCOME TO PERAIA</span>
+          <h2>{mode === "login" ? "Welcome back." : "Make room for a better conversation."}</h2>
+          <p className="muted">Sign in to your Peraia account. You’ll connect your own Puter account next for Gemini access.</p>
+          <div className="auth-tabs"><button className={mode === "register" ? "active" : ""} onClick={() => setMode("register")}>Create account</button><button className={mode === "login" ? "active" : ""} onClick={() => setMode("login")}>Sign in</button></div>
+          <label>Email address<input type="email" autoComplete="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="you@example.com"/></label>
+          <label>Password<input type="password" autoComplete={mode === "login" ? "current-password" : "new-password"} value={password} onChange={e => setPassword(e.target.value)} placeholder="At least 8 characters"/></label>
+          {authError && <div className="error-note">{authError}</div>}
+          <button className="primary-btn full" disabled={authBusy || !email.trim() || password.length < 8} onClick={authenticate}>{authBusy ? "Opening your space…" : mode === "login" ? "Sign in to Peraia" : "Create my account"} <ArrowUpRight size={17}/></button>
+          <div className="auth-note"><ShieldCheck size={14}/> Your Peraia login is separate from your Puter AI authorization.</div>
+        </div>
+      </section>
+    </main>
+  );
+
+  if (!puterUser) return (
+    <main className="connect-shell">
+      <div className="connect-card">
+        <div className="brand-mark">P</div><span className="eyebrow dark">ONE MORE CONNECTION</span>
+        <h1>Connect your AI access.</h1>
+        <p>Peraia uses your own Puter account to access Google Gemini. Puter manages authorization and your individual allowance. Peraia never asks you for an AI API key.</p>
+        <div className="connect-detail"><div className="model-dot"/><div><b>Google Gemini 3.5 Flash-Lite</b><span>Gemini only · no cross-provider fallback</span></div><Check size={17}/></div>
+        {pageError && <div className="error-note">{pageError}</div>}
+        <button className="primary-btn full" disabled={!puterReady} onClick={connectPuter}>{puterReady ? "Continue with Puter" : "Loading Puter.js…"} <ArrowUpRight size={17}/></button>
+        <button className="text-btn" onClick={signOut}>Use a different Peraia account</button>
+      </div>
+    </main>
+  );
+
+  return (
+    <div className="app-shell">
+      <aside className={mobileSidebar ? "sidebar open" : "sidebar"}>
+        <div className="sidebar-head"><div className="brand-lockup"><div className="brand-mark">P</div><span>peraia</span></div><button className="icon-btn mobile-only" onClick={() => setMobileSidebar(false)}><X size={18}/></button></div>
+        <button className="new-chat" onClick={() => { setMessages([]); setMobileSidebar(false); }}><SquarePen size={16}/> <span>Lifetime conversation</span><span className="new-pill">ONE</span></button>
+        <div className="sidebar-section"><span className="section-label">YOUR SPACE</span><button className={memoryOpen ? "nav-item selected" : "nav-item"} onClick={() => { setMemoryOpen(v => !v); setSettingsOpen(false); }}><Brain size={17}/> Memories <span className="nav-count">{memories.length}</span></button><button className={settingsOpen ? "nav-item selected" : "nav-item"} onClick={() => { setSettingsOpen(v => !v); setMemoryOpen(false); }}><Settings2 size={17}/> Companion settings</button></div>
+        <div className="sidebar-spacer"/>
+        <div className="sidebar-model"><div className="model-icon"><Zap size={15}/></div><div><b>Gemini 3.5 Flash-Lite</b><span>Google · via Puter</span></div><span className="online-dot"/></div>
+        <div className="account-card"><div className="avatar">{(user.profile.name || user.email).slice(0,1).toUpperCase()}</div><div className="account-copy"><b>{user.profile.name || "Your account"}</b><span>{user.email}</span></div><button className="icon-btn" title="Sign out" onClick={signOut}><LogOut size={16}/></button></div>
+      </aside>
+      {mobileSidebar && <button className="scrim" aria-label="Close menu" onClick={() => setMobileSidebar(false)}/>}
+      <main className="main-panel">
+        <header className="topbar"><div className="top-left"><button className="icon-btn mobile-only" onClick={() => setMobileSidebar(true)}><Menu size={19}/></button><div><span className="eyebrow dark">YOUR PRIVATE SPACE</span><h2>{greeting}{user.profile.name ? `, ${user.profile.name}` : ""}.</h2></div></div><div className="top-actions"><span className="connection-label"><span className="online-dot"/> Connected to Puter</span><button className="icon-btn" onClick={() => setSettingsOpen(v => !v)} title="Settings"><Settings2 size={18}/></button></div></header>
+        {memoryOpen ? (
+          <section className="drawer-view"><div className="drawer-head"><div><span className="eyebrow dark">WHAT PERAIA REMEMBERS</span><h1>Your memories</h1><p>Useful details are retrieved when they matter. You can review them here.</p></div><button className="icon-btn" onClick={() => setMemoryOpen(false)}><X size={18}/></button></div>
+            <div className="memory-grid">{memories.length ? memories.map(m => <article className="memory-card" key={m.id}><div className="memory-type">{m.type.replaceAll("_"," ")}</div><p>{m.text}</p><span>Importance {Math.round((m.importance || 0.5)*100)}%</span></article>) : <div className="empty-memory"><Brain size={28}/><b>Your memory will grow with conversation.</b><span>Peraia keeps meaningful details, not just a transcript.</span></div>}</div>
+          </section>
+        ) : settingsOpen ? (
+          <section className="drawer-view"><div className="drawer-head"><div><span className="eyebrow dark">MAKE IT YOURS</span><h1>Companion settings</h1><p>Choose the conversation style that feels right. Peraia remains transparent that it is an AI.</p></div><button className="icon-btn" onClick={() => setSettingsOpen(false)}><X size={18}/></button></div>
+            <div className="settings-card"><h3>How should Peraia show up?</h3><div className="persona-options">
+              {[
+                ["friend","A close friend","Warm, relaxed, curious and gently playful.",Heart],
+                ["romantic","Affectionate companion","Tender, expressive and caring; always clear it is AI.",Sparkles],
+                ["mentor","Mentor","Encouraging, thoughtful and practical.",Sun],
+                ["listener","Calm listener","Patient, validating and never rushed.",Moon],
+              ].map(([value,label,desc,Icon]: any) => <button key={value} className={user.profile.personalization?.companionStyle === value ? "persona-option active" : "persona-option"} disabled={savingSettings} onClick={() => savePersona(value)}><Icon size={19}/><span><b>{label}</b><small>{desc}</small></span>{user.profile.personalization?.companionStyle === value && <Check size={17}/>}</button>)}
+            </div></div>
+            <div className="settings-card"><h3>Gentle check-ins</h3><p>Peraia may send a limited check-in when a meaningful event or recent conversation makes one useful. It respects quiet hours and daily limits.</p><label className="switch-row"><span><b>Allow proactive check-ins</b><small>At most two thoughtful check-ins per day, with cooldowns.</small></span><input type="checkbox" checked={proactive} disabled={savingSettings} onChange={e => updateProactive(e.target.checked)}/></label></div>
+            <div className="settings-card"><h3>Improve Peraia (optional)</h3><p>Your chat history stays in your private Peraia database either way. When enabled, new user/assistant pairs are also copied into a separate training dataset for later review. This is off by default and can be revoked.</p><label className="switch-row"><span><b>Contribute future conversations to training</b><small>Only future turns. Turning this off deletes your separate training records.</small></span><input type="checkbox" checked={trainingConsent} disabled={trainingBusy} onChange={e => updateTraining(e.target.checked)}/></label></div>
+            <div className="settings-card subtle-card"><ShieldCheck size={17}/><span>Your Puter identity: <b>{puterUser.username || puterUser.email || "Connected account"}</b>. <button className="inline-link" onClick={disconnectPuter}>Disconnect Puter</button></span></div>
+          </section>
+        ) : (
+          <section className="chat-view">
+            <div className="conversation-meta"><div className="meta-icon"><MessageCircle size={17}/></div><div><b>Lifetime conversation</b><span>One continuous thread · private to your account</span></div><div className="meta-model">GOOGLE GEMINI</div></div>
+            <div className="messages" ref={scrollRef}>
+              {messages.length === 0 && !sending ? <div className="welcome-block"><div className="welcome-symbol"><Sparkles size={24}/></div><span className="eyebrow dark">A FRESH PAGE, SAME COMPANION</span><h1>What’s on your<br/><em>mind today?</em></h1><p>I’ll keep the important context from our conversations, so you don’t have to start from zero each time.</p><div className="starter-prompts"><button onClick={() => setInput("I want to talk through something on my mind.")}>Talk something through <ArrowUpRight size={14}/></button><button onClick={() => setInput("Help me make sense of my week.")}>Reflect on my week <ArrowUpRight size={14}/></button></div></div> : messages.map(message => <article className={message.role === "user" ? "message-row user-row" : "message-row assistant-row"} key={message.id}><div className="message-avatar">{message.role === "user" ? <UserRound size={16}/> : <Sparkles size={16}/>}</div><div className="message-content"><div className="message-name">{message.role === "user" ? "You" : "Peraia"} <time>{timeLabel(message.time)}</time></div><div className={message.role === "user" ? "bubble user-bubble" : "bubble assistant-bubble"}>{message.text}</div></div></article>)}
+              {sending && <article className="message-row assistant-row"><div className="message-avatar"><Sparkles size={16}/></div><div className="message-content"><div className="message-name">Peraia <time>thinking with Gemini</time></div><div className="bubble assistant-bubble">{streamingText || <span className="typing"><i/><i/><i/></span>}</div></div></article>}
+              <div className="bottom-anchor"/>
+            </div>
+            {pageError && <div className="chat-error"><CircleHelp size={15}/>{pageError}<button onClick={() => setPageError("")}><X size={14}/></button></div>}
+            <div className="composer-wrap"><div className="composer"><textarea ref={composerRef} rows={1} value={input} onChange={e => setInput(e.target.value)} placeholder="Write what’s on your mind…" onKeyDown={e => { if(e.key === "Enter" && !e.shiftKey){e.preventDefault(); void sendMessage();} }} disabled={sending}/><div className="composer-bottom"><span><ShieldCheck size={13}/> Your conversation is stored privately in Peraia</span><button className="send-btn" disabled={!input.trim() || sending} onClick={() => void sendMessage()}>{sending ? <span className="mini-spinner"/> : <Send size={16}/>}</button></div></div><div className="composer-note">Peraia is an AI companion. It can make mistakes; important decisions deserve a second look.</div></div>
+          </section>
+        )}
+      </main>
+    </div>
+  );
+}
+
+export default App;
