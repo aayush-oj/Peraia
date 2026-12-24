@@ -41,7 +41,7 @@ The model ID is verified in Puter's live model catalog. Gemini 3.5 Flash-Lite is
 - The Peraia backend database—not Puter KV—is the canonical store for chat history and Peraia memory.
 - Every message row has both `user_id` and `conversation_id`. All chat and memory routes require a validated Peraia session and use the authenticated user ID, never a user ID supplied by the browser. Cookie-authenticated write requests also require an allowed Origin.
 - A unique `user_lifetime_conversations` mapping enforces one lifetime thread per Peraia user. The create-and-merge operation is serialized in a SQLite write transaction to prevent duplicate first-time threads. The first read migrates older conversation records into that canonical thread, reassigns dependent event records, and removes only the now-empty old conversation shells.
-- Puter account UUIDs are never stored in plaintext. Peraia stores a SHA-256 digest to detect accidental cross-account linking. Puter authorization remains in the Puter browser session and is not copied to the Peraia backend.
+- Puter account UUIDs are never stored in plaintext. Peraia stores a SHA-256 digest as a consistency guard against accidental account mismatch. This is not a cryptographic proof of Puter identity; actual AI authorization remains in the user's Puter browser session, and no Puter access token is copied to the Peraia backend.
 - Web Peraia sessions are stored in an HttpOnly cookie; no Peraia session token is written to localStorage.
 - Conversation history remains in Peraia's database regardless of training consent. A separate training dataset is created only after the user explicitly opts in. It can be exported as JSONL. Turning consent off deletes that user's separate training records but does not delete their conversation history.
 - The training table uses composite foreign keys tied to the same `user_id` and `conversation_id` as the source messages, preventing accidental cross-user references at the database layer.
@@ -51,7 +51,7 @@ The model ID is verified in Puter's live model catalog. Gemini 3.5 Flash-Lite is
 
 ## Memory and personality
 
-Peraia keeps the existing profile, memory engine, semantic retrieval, emotional-state history, relationship state, and Phase 31 Companion Brain. Each web chat request combines the latest conversation turns, relevant earlier messages retrieved from the user's own lifetime conversation, long-term memories ranked by relevance and importance, companion world state and events, and the user's selected companion style: friend, affectionate companion, mentor, or calm listener.
+New web users complete a first-run profile step for their name, preferred language, interests, and companion style before connecting AI access. Peraia keeps the existing profile, memory engine, semantic retrieval, emotional-state history, relationship state, and Phase 31 Companion Brain. Each web chat request combines the latest conversation turns, relevant earlier messages retrieved from the user's own lifetime conversation, long-term memories ranked by relevance and importance, companion world state and events, and the user's selected companion style: friend, romantic companion, mentor, or calm listener.
 
 Everyday response policy favors short, complete answers and natural curiosity. Peraia can be warm, playful, expressive, and gently confident, but remains transparent that it is AI. It must not claim human consciousness or feelings, simulate jealousy or resentment, guilt users for leaving, or pressure them to keep chatting.
 
@@ -67,14 +67,7 @@ Requirements: Node.js 20 or newer, npm, and Python 3 for the existing SQLite tes
 
 1. Install backend dependencies: `npm --prefix server install`
 2. Install web dependencies: `npm --prefix web install`
-3. Create `server/.env` (or root `.env`):
-
-   ```env
-   PORT=8091
-   AUTH_SECRET=replace-with-a-long-random-secret
-   NODE_ENV=development
-   WEB_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
-   ```
+3. Copy `server/.env.example` to `server/.env` and set a long random `AUTH_SECRET`:
 
    No Gemini API key is needed.
 
