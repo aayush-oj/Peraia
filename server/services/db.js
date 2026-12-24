@@ -158,6 +158,93 @@ async function migrateWebFirst() {
     CREATE INDEX IF NOT EXISTS idx_training_records_user_created ON training_records(user_id,created_at);
   `);
 
+  await db.exec(`
+
+-- Defense in depth: each conversation-linked row must belong to the same user.
+CREATE TRIGGER IF NOT EXISTS trg_messages_owner_insert
+BEFORE INSERT ON messages
+FOR EACH ROW
+WHEN NOT EXISTS (SELECT 1 FROM conversations WHERE id=NEW.conversation_id AND user_id=NEW.user_id)
+BEGIN
+  SELECT RAISE(ABORT, 'message user must own conversation');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_messages_owner_update
+BEFORE UPDATE OF user_id,conversation_id ON messages
+FOR EACH ROW
+WHEN NOT EXISTS (SELECT 1 FROM conversations WHERE id=NEW.conversation_id AND user_id=NEW.user_id)
+BEGIN
+  SELECT RAISE(ABORT, 'message user must own conversation');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_risk_events_owner_insert
+BEFORE INSERT ON risk_events
+FOR EACH ROW
+WHEN NEW.conversation_id IS NOT NULL
+ AND NOT EXISTS (SELECT 1 FROM conversations WHERE id=NEW.conversation_id AND user_id=NEW.user_id)
+BEGIN
+  SELECT RAISE(ABORT, 'risk event user must own conversation');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_risk_events_owner_update
+BEFORE UPDATE OF user_id,conversation_id ON risk_events
+FOR EACH ROW
+WHEN NEW.conversation_id IS NOT NULL
+ AND NOT EXISTS (SELECT 1 FROM conversations WHERE id=NEW.conversation_id AND user_id=NEW.user_id)
+BEGIN
+  SELECT RAISE(ABORT, 'risk event user must own conversation');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_agent_events_owner_insert
+BEFORE INSERT ON agent_events
+FOR EACH ROW
+WHEN NEW.conversation_id IS NOT NULL
+ AND NOT EXISTS (SELECT 1 FROM conversations WHERE id=NEW.conversation_id AND user_id=NEW.user_id)
+BEGIN
+  SELECT RAISE(ABORT, 'agent event user must own conversation');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_agent_events_owner_update
+BEFORE UPDATE OF user_id,conversation_id ON agent_events
+FOR EACH ROW
+WHEN NEW.conversation_id IS NOT NULL
+ AND NOT EXISTS (SELECT 1 FROM conversations WHERE id=NEW.conversation_id AND user_id=NEW.user_id)
+BEGIN
+  SELECT RAISE(ABORT, 'agent event user must own conversation');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_safety_events_owner_insert
+BEFORE INSERT ON safety_events
+FOR EACH ROW
+WHEN NEW.conversation_id IS NOT NULL
+ AND NOT EXISTS (SELECT 1 FROM conversations WHERE id=NEW.conversation_id AND user_id=NEW.user_id)
+BEGIN
+  SELECT RAISE(ABORT, 'safety event user must own conversation');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_safety_events_owner_update
+BEFORE UPDATE OF user_id,conversation_id ON safety_events
+FOR EACH ROW
+WHEN NEW.conversation_id IS NOT NULL
+ AND NOT EXISTS (SELECT 1 FROM conversations WHERE id=NEW.conversation_id AND user_id=NEW.user_id)
+BEGIN
+  SELECT RAISE(ABORT, 'safety event user must own conversation');
+END;
+
+  `);
+
+  const ownershipViolations = await db.get(`
+    SELECT
+      (SELECT COUNT(*) FROM messages m JOIN conversations c ON c.id=m.conversation_id WHERE c.user_id<>m.user_id) +
+      (SELECT COUNT(*) FROM risk_events e JOIN conversations c ON c.id=e.conversation_id WHERE e.conversation_id IS NOT NULL AND c.user_id<>e.user_id) +
+      (SELECT COUNT(*) FROM agent_events e JOIN conversations c ON c.id=e.conversation_id WHERE e.conversation_id IS NOT NULL AND c.user_id<>e.user_id) +
+      (SELECT COUNT(*) FROM safety_events e JOIN conversations c ON c.id=e.conversation_id WHERE e.conversation_id IS NOT NULL AND c.user_id<>e.user_id)
+      AS count
+  `);
+  if (Number(ownershipViolations?.count || 0) > 0) {
+    throw new Error('Conversation ownership validation failed; existing cross-user references require manual review.');
+  }
+
   // Upgrade the first web preview's single-column relationships to ownership-safe composite FKs.
   const existingFks = await db.all('PRAGMA foreign_key_list(training_records)');
   const conversationFkGroups = new Map();
