@@ -115,7 +115,55 @@ async function start() {
     const errors = (result.data || []).filter((ticket) => ticket.status === 'error');
     if (errors.length) throw new Error(`Expo push rejected notification: ${errors.map((ticket) => ticket.message || ticket.details?.error || 'unknown error').join('; ')}`);
   }, once:false });
-  const proactiveTimer = setInterval(async()=>{ try { const users=await getDb().all('SELECT id FROM users LIMIT 500'); for(const u of users){ const d=await evaluateUser(u.id); if(d.shouldAct) await scheduleNotification({userId:u.id,type:'proactive-checkin',payload:{message:d.message,reason:d.reason,eventId:d.eventId||null,conversationId:d.conversationId||null}}); } } catch {} }, 15*60*1000);
+  let proactiveSweepRunning = false;
+  const runProactiveSweep = async () => {
+    if (proactiveSweepRunning) return;
+    proactiveSweepRunning = true;
+    let scanned = 0;
+    try {
+      const batchSize = Math.max(1, Math.min(500, Number(process.env.PROACTIVE_BATCH_SIZE || 200)));
+      let cursor = 0;
+      while (true) {
+        const users = await getDb().all(
+          'SELECT id FROM users WHERE id>? ORDER BY id ASC LIMIT ?',
+          cursor,
+          batchSize,
+        );
+        if (!users.length) break;
+        for (const user of users) {
+          cursor = Number(user.id);
+          try {
+            const decision = await evaluateUser(user.id);
+            if (decision.shouldAct) {
+              await scheduleNotification({
+                userId: user.id,
+                type: 'proactive-checkin',
+                payload: {
+                  message: decision.message,
+                  reason: decision.reason,
+                  eventId: decision.eventId || null,
+                  conversationId: decision.conversationId || null,
+                },
+              });
+            }
+          } catch (error) {
+            console.warn(`[proactive] User ${user.id} was skipped:`, error.message);
+          }
+        }
+        scanned += users.length;
+      }
+      console.info(`[proactive] Sweep complete; scanned ${scanned} users.`);
+    } catch (error) {
+      console.error('[proactive] Sweep failed:', error.message);
+    } finally {
+      proactiveSweepRunning = false;
+    }
+  };
+  const proactiveTimer = setInterval(
+    () => { void runProactiveSweep(); },
+    Math.max(60_000, Number(process.env.PROACTIVE_SWEEP_INTERVAL_MS || 15 * 60 * 1000)),
+  );
+  void runProactiveSweep();
   const server = app.listen(config.port, '0.0.0.0', () => {
     console.log(`✨ Peraia backend running on http://0.0.0.0:${config.port}`);
     console.log(`🗃️ SQLite: ${config.sqlitePath}`);

@@ -22,7 +22,8 @@ async function evaluateUser(userId) {
   const local=localParts(new Date(),timeZone);
   const dayKey=`${local.year}-${String(local.month).padStart(2,'0')}-${String(local.day).padStart(2,'0')}`;
   const day=await db.get(`SELECT COUNT(*) c FROM notification_jobs WHERE user_id=? AND status IN ('scheduled','sent','processing') AND substr(created_at,1,10)=?`,userId,dayKey);
-  const dailyLimit = Math.min(2, Math.max(0, Number(prefs.maximum_daily || 2)));\n  if(Number(day?.c||0)>=dailyLimit) return {shouldAct:false,reason:'daily_limit'};
+  const dailyLimit = Math.min(2, Math.max(0, Number(prefs.maximum_daily ?? 2)));
+  if(Number(day?.c||0)>=dailyLimit) return {shouldAct:false,reason:'daily_limit'};
   const recent=await db.get(`SELECT created_at FROM notification_jobs WHERE user_id=? AND status='sent' ORDER BY id DESC LIMIT 1`,userId);
   if(recent && Date.now()-new Date(recent.created_at).getTime()<6*60*60*1000) return {shouldAct:false,reason:'cooldown'};
 
