@@ -134,7 +134,7 @@ router.post('/prepare', async (req, res) => {
     });
     const past = await retrieveRelevantPastMessages(userId, conversationId, message, 8);
     const fullPrompt = past.length
-      ? systemPrompt + '\n\nRELEVANT EARLIER CONVERSATION (retrieved from this user's own history; use only when relevant):\n' +
+      ? systemPrompt + "\n\nRELEVANT EARLIER CONVERSATION (retrieved from this user's own history; use only when relevant):\n" +
         past.map(item => `- ${item.role === 'user' ? 'User' : 'Peraia'}: ${item.text}`).join('\n')
       : systemPrompt;
     const history = await recentMessages(userId, conversationId, 24);
