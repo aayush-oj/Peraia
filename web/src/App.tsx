@@ -49,6 +49,12 @@ function timeLabel(value: string) {
 
 function App() {
   const [user, setUser] = useState<User | null>(null);
+  const [setupRequired, setSetupRequired] = useState(false);
+  const [setupName, setSetupName] = useState("");
+  const [setupLanguage, setSetupLanguage] = useState("English");
+  const [setupInterests, setSetupInterests] = useState("");
+  const [setupPersona, setSetupPersona] = useState("friend");
+  const [setupBusy, setSetupBusy] = useState(false);
   const [puterReady, setPuterReady] = useState(false);
   const [puterUser, setPuterUser] = useState<{ uuid: string; username?: string } | null>(null);
   const [checking, setChecking] = useState(true);
@@ -105,7 +111,17 @@ function App() {
 
   const loadWorkspace = useCallback(async () => {
     const me = await api<{ user: User }>("/me");
-    setUser({ ...me.user, profile: { ...emptyProfile, ...me.user.profile, personalization: { ...emptyProfile.personalization, ...me.user.profile?.personalization } } });
+    const normalizedProfile = {
+      ...emptyProfile,
+      ...me.user.profile,
+      personalization: { ...emptyProfile.personalization, ...me.user.profile?.personalization },
+    };
+    setUser({ ...me.user, profile: normalizedProfile });
+    setSetupName(normalizedProfile.name || "");
+    setSetupLanguage(normalizedProfile.language || "English");
+    setSetupInterests((normalizedProfile.interests || []).join(", "));
+    setSetupPersona(normalizedProfile.personalization?.companionStyle || "friend");
+    setSetupRequired(!me.user.onboarding?.completed);
     const list = await api<{ conversations: Conversation[] }>("/conversations");
     const current = list.conversations[0] || null;
     setConversation(current);
@@ -169,6 +185,40 @@ function App() {
     } catch (error) {
       setAuthError(error instanceof Error ? error.message : "Unable to sign in.");
     } finally { setAuthBusy(false); }
+  }
+
+  async function completeSetup() {
+    if (!user) return;
+    const name = setupName.trim();
+    if (!name) { setPageError("Please tell Peraia what to call you."); return; }
+    const interests = [...new Set(setupInterests.split(",").map(value => value.trim()).filter(Boolean))].slice(0, 12);
+    setSetupBusy(true);
+    setPageError("");
+    try {
+      const profile: Profile = {
+        ...user.profile,
+        name,
+        language: setupLanguage,
+        interests,
+        communicationStyle: setupPersona === "mentor" ? "Encouraging and practical" :
+          setupPersona === "listener" ? "Calm and patient" :
+          setupPersona === "romantic" ? "Affectionate, playful and respectful" : "Warm and natural",
+        companionshipGoals: setupPersona === "mentor" ? "Thoughtful guidance and accountability" :
+          setupPersona === "listener" ? "A patient space to talk and reflect" :
+          setupPersona === "romantic" ? "An affectionate AI companion with healthy boundaries" : "A close, curious and supportive friend",
+        personalization: { ...user.profile.personalization, companionStyle: setupPersona },
+      };
+      const result = await api<{ user: User }>("/profile", {
+        method: "PUT",
+        body: JSON.stringify({ profile }),
+      });
+      setUser(current => current ? { ...current, ...result.user, profile: { ...emptyProfile, ...result.user.profile, personalization: { ...emptyProfile.personalization, ...result.user.profile.personalization } } } : current);
+      setSetupRequired(false);
+    } catch (error) {
+      setPageError(error instanceof Error ? error.message : "Unable to save your companion profile.");
+    } finally {
+      setSetupBusy(false);
+    }
   }
 
   async function connectPuter() {
@@ -334,6 +384,47 @@ function App() {
           <div className="auth-note"><ShieldCheck size={14}/> Your Peraia login is separate from your Puter AI authorization.</div>
         </div>
       </section>
+    </main>
+  );
+
+  if (user && setupRequired) return (
+    <main className="connect-shell">
+      <div className="connect-card setup-card">
+        <div className="brand-mark">P</div>
+        <span className="eyebrow dark">LET'S MAKE THIS YOURS</span>
+        <h1>How should Peraia know you?</h1>
+        <p>A few details help Peraia remember the right things, speak your language and show up in the way you prefer. You can change these choices anytime.</p>
+        <label className="setup-field">What should Peraia call you?
+          <input value={setupName} onChange={event => setSetupName(event.target.value)} maxLength={80} placeholder="Your name" autoComplete="given-name"/>
+        </label>
+        <label className="setup-field">Your preferred language
+          <select value={setupLanguage} onChange={event => setSetupLanguage(event.target.value)}>
+            <option>English</option><option>Nepali</option><option>Hindi</option><option>Spanish</option><option>French</option><option>Other</option>
+          </select>
+        </label>
+        <label className="setup-field">Things you enjoy (optional)
+          <input value={setupInterests} onChange={event => setSetupInterests(event.target.value)} maxLength={400} placeholder="Music, football, technology, books…"/>
+          <small>Separate interests with commas.</small>
+        </label>
+        <div className="setup-field">
+          <span>Choose your companion style</span>
+          <div className="setup-personas">
+            {[
+              ["friend","Close friend","Warm, curious and gently playful."],
+              ["romantic","Romantic companion","Affectionate and expressive, always clear that Peraia is AI."],
+              ["mentor","Mentor","Encouraging, thoughtful and practical."],
+              ["listener","Calm listener","Patient, gentle and ready to listen."],
+            ].map(([value,label,description]) => (
+              <button type="button" key={value} className={setupPersona === value ? "setup-persona active" : "setup-persona"} onClick={() => setSetupPersona(value)}>
+                <b>{label}</b><span>{description}</span>{setupPersona === value && <Check size={16}/>}
+              </button>
+            ))}
+          </div>
+        </div>
+        {pageError && <div className="error-note">{pageError}</div>}
+        <button className="primary-btn full" disabled={setupBusy || !setupName.trim()} onClick={completeSetup}>{setupBusy ? "Saving your profile…" : "Save my preferences"} <ArrowUpRight size={17}/></button>
+        <div className="auth-note"><ShieldCheck size={14}/> Your profile and memories are stored in your private Peraia account.</div>
+      </div>
     </main>
   );
 
