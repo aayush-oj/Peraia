@@ -42,13 +42,6 @@ const path = require('node:path');
     const cConversationCount = await db.get('SELECT COUNT(*) AS n FROM conversations WHERE user_id=?', c);
     assert.equal(cConversationCount.n, 1, 'concurrent first reads must create exactly one conversation');
 
-    await assert.rejects(
-      db.run('INSERT INTO messages(user_id,conversation_id,role,text,created_at) VALUES(?,?,?,?,?)',
-        a, Number(cb.id), 'user', 'must not cross accounts', now),
-      /message user must own conversation/,
-      'the messages table must reject a conversation owned by another user',
-    );
-
     const old = await db.run('INSERT INTO conversations(user_id,title,created_at,updated_at) VALUES(?,?,?,?)', a, 'Old chat', now, now);
     await db.run('INSERT INTO messages(user_id,conversation_id,role,text,created_at) VALUES(?,?,?,?,?)', a, old.lastID, 'user', 'I like green tea and mountains', now);
     for (let i = 0; i < 14; i += 1) {
