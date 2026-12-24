@@ -26,6 +26,9 @@ const path = require('node:path');
     const ca = await ensureLifetimeConversation(a);
     const cb = await ensureLifetimeConversation(b);
     assert.notEqual(ca.id, cb.id);
+    const first = await ensureLifetimeConversation(a);
+    const second = await ensureLifetimeConversation(a);
+    assert.equal(first.id, second.id, 'repeated calls must return the same canonical lifetime conversation');
 
     const old = await db.run('INSERT INTO conversations(user_id,title,created_at,updated_at) VALUES(?,?,?,?)', a, 'Old chat', now, now);
     await db.run('INSERT INTO messages(user_id,conversation_id,role,text,created_at) VALUES(?,?,?,?,?)', a, old.lastID, 'user', 'I like green tea and mountains', now);

@@ -12,6 +12,7 @@ declare global {
       ai: {
         chat(
           messages: Array<{ role: "system" | "user" | "assistant"; content: string }>,
+          testMode: boolean,
           options: {
             model: string;
             provider: "google";

@@ -50,7 +50,7 @@ function timeLabel(value: string) {
 function App() {
   const [user, setUser] = useState<User | null>(null);
   const [puterReady, setPuterReady] = useState(false);
-  const [puterUser, setPuterUser] = useState<{ uuid: string; username?: string; email?: string } | null>(null);
+  const [puterUser, setPuterUser] = useState<{ uuid: string; username?: string } | null>(null);
   const [checking, setChecking] = useState(true);
   const [mode, setMode] = useState<"login" | "register">("register");
   const [email, setEmail] = useState("");
@@ -174,10 +174,11 @@ function App() {
   async function connectPuter() {
     setPageError("");
     try {
-      if (!window.puter) throw new Error("Puter.js is still loading. Refresh the page and try again.");
+      const p = window.puter;
+      if (!p) throw new Error("Puter.js is still loading. Refresh the page and try again.");
       // This is an explicit user click, so Puter can safely open its account picker.
-      await window.puter.auth.signIn({ request_auth: true });
-      const identity = await window.puter.auth.getUser();
+      await p.auth.signIn({ request_auth: true });
+      const identity = await p.auth.getUser();
       if (!identity?.uuid) throw new Error("Puter did not return a stable account identifier.");
       // Explicit reconnect permits replacing this Peraia account's previous link,
       // but the database uniqueness constraint prevents sharing one Puter identity across Peraia users.
@@ -205,7 +206,8 @@ function App() {
 
   async function sendMessage() {
     const text = input.trim();
-    if (!text || sending || !user || !puterUser || !window.puter) return;
+    const p = window.puter;
+    if (!text || sending || !user || !puterUser || !p) return;
     setInput(""); setSending(true); setStreamingText(""); setPageError("");
     const localUser: Message = { id: `local-${Date.now()}`, role: "user", text, time: new Date().toISOString() };
     setMessages(current => [...current, localUser]);
@@ -228,7 +230,7 @@ function App() {
           content: String(item.text || item.content || ""),
         })),
       ];
-      const stream = await window.puter.ai.chat(promptMessages, {
+      const stream = await p.ai.chat(promptMessages, false, {
         model: MODEL,
         provider: "google",
         fallback: false,
@@ -378,7 +380,7 @@ function App() {
             </div></div>
             <div className="settings-card"><h3>Gentle check-ins</h3><p>Peraia may send a limited check-in when a meaningful event or recent conversation makes one useful. It respects quiet hours and daily limits.</p><label className="switch-row"><span><b>Allow proactive check-ins</b><small>At most two thoughtful check-ins per day, with cooldowns.</small></span><input type="checkbox" checked={proactive} disabled={savingSettings} onChange={e => updateProactive(e.target.checked)}/></label></div>
             <div className="settings-card"><h3>Improve Peraia (optional)</h3><p>Your chat history stays in your private Peraia database either way. When enabled, new user/assistant pairs are also copied into a separate training dataset for later review. This is off by default and can be revoked.</p><label className="switch-row"><span><b>Contribute future conversations to training</b><small>Only future turns. Turning this off deletes your separate training records.</small></span><input type="checkbox" checked={trainingConsent} disabled={trainingBusy} onChange={e => updateTraining(e.target.checked)}/></label></div>
-            <div className="settings-card subtle-card"><ShieldCheck size={17}/><span>Your Puter identity: <b>{puterUser.username || puterUser.email || "Connected account"}</b>. <button className="inline-link" onClick={disconnectPuter}>Disconnect Puter</button></span></div>
+            <div className="settings-card subtle-card"><ShieldCheck size={17}/><span>Your Puter identity: <b>{puterUser.username || "Connected account"}</b>. <button className="inline-link" onClick={disconnectPuter}>Disconnect Puter</button></span></div>
           </section>
         ) : (
           <section className="chat-view">

@@ -39,8 +39,8 @@ The model ID is verified in Puter's live model catalog. Gemini 3.5 Flash-Lite is
 ## Data ownership and privacy
 
 - The Peraia backend database—not Puter KV—is the canonical store for chat history and Peraia memory.
-- Every message row has both `user_id` and `conversation_id`. All chat and memory routes require a validated Peraia session and use the authenticated user ID, never a user ID supplied by the browser.
-- A unique `user_lifetime_conversations` mapping enforces one lifetime thread per Peraia user. The first read migrates older conversation records into that canonical thread, reassigns dependent event records, and removes only the now-empty old conversation shells.
+- Every message row has both `user_id` and `conversation_id`. All chat and memory routes require a validated Peraia session and use the authenticated user ID, never a user ID supplied by the browser. Cookie-authenticated write requests also require an allowed Origin.
+- A unique `user_lifetime_conversations` mapping enforces one lifetime thread per Peraia user. The create-and-merge operation is serialized in a SQLite write transaction to prevent duplicate first-time threads. The first read migrates older conversation records into that canonical thread, reassigns dependent event records, and removes only the now-empty old conversation shells.
 - Puter account UUIDs are never stored in plaintext. Peraia stores a SHA-256 digest to detect accidental cross-account linking. Puter authorization remains in the Puter browser session and is not copied to the Peraia backend.
 - Web Peraia sessions are stored in an HttpOnly cookie; no Peraia session token is written to localStorage.
 - Conversation history remains in Peraia's database regardless of training consent. A separate training dataset is created only after the user explicitly opts in. It can be exported as JSONL. Turning consent off deletes that user's separate training records but does not delete their conversation history.

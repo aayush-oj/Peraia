@@ -24,9 +24,19 @@ const PROMPT_VERSION = 'peraia-web-1.0';
 
 router.use(requireAuth);
 
+async function requireLinkedPuterAccount(userId, res) {
+  const link = await getDb().get('SELECT user_id FROM puter_user_links WHERE user_id=?', Number(userId));
+  if (!link) {
+    res.status(403).json({ error: 'Connect your Puter account before starting a Gemini conversation.' });
+    return false;
+  }
+  return true;
+}
+
 router.post('/prepare', async (req, res) => {
   try {
     const userId = Number(req.auth.sub);
+    if (!await requireLinkedPuterAccount(userId, res)) return;
     const userRow = await findUserById(userId);
     if (!userRow) return res.status(404).json({ error: 'User not found.' });
     const message = String(req.body?.message || '').trim();
@@ -145,6 +155,7 @@ router.post('/prepare', async (req, res) => {
 router.post('/complete', async (req, res) => {
   try {
     const userId = Number(req.auth.sub);
+    if (!await requireLinkedPuterAccount(userId, res)) return;
     const conversation = await ensureLifetimeConversation(userId);
     const conversationId = Number(req.body?.conversationId);
     const userMessageId = Number(req.body?.userMessageId);

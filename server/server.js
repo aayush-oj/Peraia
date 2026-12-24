@@ -37,6 +37,17 @@ function createApp() {
     credentials: true,
   }));
   app.use((req, res, next) => {
+    const unsafeMethod = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method);
+    const usesCookieSession = String(req.headers.cookie || '').includes('peraia_session=');
+    if (unsafeMethod && usesCookieSession) {
+      const origin = req.get('origin');
+      if (!origin || !allowedOrigins.includes(origin)) {
+        return res.status(403).json({ error: 'Origin validation failed for this session.' });
+      }
+    }
+    return next();
+  });
+  app.use((req, res, next) => {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
