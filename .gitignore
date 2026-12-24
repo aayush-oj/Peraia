@@ -1,0 +1,25 @@
+node_modules/
+.expo/
+dist/
+server/node_modules/
+server/data/*.sqlite
+server/data/*.sqlite-shm
+server/data/*.sqlite-wal
+*.log
+.env.local
+
+# Local secrets
+.env
+server/.env
+.env*
+*.pem
+*.key
+*.p12
+*.pfx
+*.db
+*.sqlite
+*.sqlite3
+build/
+coverage/
+web-build/
+logs/

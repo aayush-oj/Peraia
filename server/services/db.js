@@ -1,0 +1,145 @@
+const fs = require('fs');
+const path = require('path');
+const { open } = require('sqlite');
+const sqlite3 = require('sqlite3');
+
+let db;
+
+const SCHEMA_VERSION = 31;
+const schemaPath = path.join(__dirname, '..', 'database', 'schema.sql');
+
+async function seedCompatibilityData() {
+  const legacyUsers = await db.all(`
+    SELECT id, profile_json, onboarding_json
+    FROM users
+    WHERE EXISTS (SELECT 1 FROM pragma_table_info('users') WHERE name='profile_json')
+  `).catch(() => []);
+
+  for (const user of legacyUsers) {
+    const now = new Date().toISOString();
+    let profile = {};
+    let onboarding = {};
+    try { profile = JSON.parse(user.profile_json || '{}'); } catch {}
+    try { onboarding = JSON.parse(user.onboarding_json || '{}'); } catch {}
+
+    await db.run(
+      `INSERT INTO user_profiles(user_id,name,language,interests_json,communication_style,companionship_goals,personalization_json,created_at,updated_at)
+       VALUES(?,?,?,?,?,?,?,?,?)
+       ON CONFLICT(user_id) DO UPDATE SET name=excluded.name,language=excluded.language,interests_json=excluded.interests_json,
+       communication_style=excluded.communication_style,companionship_goals=excluded.companionship_goals,personalization_json=excluded.personalization_json,updated_at=excluded.updated_at`,
+      user.id,
+      profile.name || '',
+      profile.language || 'English',
+      JSON.stringify(Array.isArray(profile.interests) ? profile.interests : []),
+      profile.communicationStyle || 'warm and natural',
+      profile.companionshipGoals || '',
+      JSON.stringify(profile.personalization || {}),
+      now,
+      now,
+    );
+
+    await db.run(
+      `INSERT INTO user_preferences(user_id,notifications,proactive_check_ins,quiet_mode,meeting_mode,study_mode,sleep_mode,quiet_hours,updated_at)
+       VALUES(?,?,?,?,?,?,?,?,?)
+       ON CONFLICT(user_id) DO UPDATE SET notifications=excluded.notifications,proactive_check_ins=excluded.proactive_check_ins,
+       quiet_mode=excluded.quiet_mode,meeting_mode=excluded.meeting_mode,study_mode=excluded.study_mode,sleep_mode=excluded.sleep_mode,
+       quiet_hours=excluded.quiet_hours,updated_at=excluded.updated_at`,
+      user.id,
+      profile.notifications === false ? 0 : 1,
+      profile.proactiveCheckIns === false ? 0 : 1,
+      profile.quietMode ? 1 : 0,
+      profile.meetingMode ? 1 : 0,
+      profile.studyMode ? 1 : 0,
+      profile.sleepMode ? 1 : 0,
+      profile.quietHours || '22:00-07:00',
+      now,
+    );
+
+    await db.run(
+      `INSERT INTO user_onboarding(user_id,completed,answers_json,completed_at)
+       VALUES(?,?,?,?)
+       ON CONFLICT(user_id) DO UPDATE SET completed=excluded.completed,answers_json=excluded.answers_json,completed_at=excluded.completed_at`,
+      user.id,
+      onboarding.completed ? 1 : 0,
+      JSON.stringify(onboarding.answers || {}),
+      onboarding.completedAt || null,
+    );
+
+    await db.run(
+      `INSERT INTO relationship_state(user_id,updated_at)
+       VALUES(?,?) ON CONFLICT(user_id) DO NOTHING`,
+      user.id, now,
+    );
+
+    await db.run(
+      `INSERT INTO notification_preferences(user_id,updated_at)
+       VALUES(?,?) ON CONFLICT(user_id) DO NOTHING`,
+      user.id, now,
+    );
+  }
+}
+
+async function migrateSemanticMemory() {
+  const columns = await db.all(`PRAGMA table_info(memories)`);
+  const names = new Set(columns.map((column) => column.name));
+  if (!names.has('embedding_json')) await db.exec(`ALTER TABLE memories ADD COLUMN embedding_json TEXT NOT NULL DEFAULT '[]'`);
+  if (!names.has('embedding_version')) await db.exec(`ALTER TABLE memories ADD COLUMN embedding_version INTEGER NOT NULL DEFAULT 1`);
+}
+
+async function migrateLegacyColumns() {
+  const columns = await db.all(`PRAGMA table_info(users)`);
+  const names = new Set(columns.map((column) => column.name));
+  // Keep these columns for compatibility with Phase 1 databases. New code uses normalized tables.
+  if (!names.has('profile_json')) await db.exec(`ALTER TABLE users ADD COLUMN profile_json TEXT NOT NULL DEFAULT '{}'`);
+  if (!names.has('onboarding_json')) await db.exec(`ALTER TABLE users ADD COLUMN onboarding_json TEXT NOT NULL DEFAULT '{"completed":false}'`);
+  const profileColumns = await db.all(`PRAGMA table_info(user_profiles)`);
+  const profileNames = new Set(profileColumns.map((column) => column.name));
+  if (!profileNames.has('personalization_json')) await db.exec(`ALTER TABLE user_profiles ADD COLUMN personalization_json TEXT NOT NULL DEFAULT '{}'`);
+}
+
+
+async function migratePhase15to30() {
+  const messageColumns = await db.all(`PRAGMA table_info(messages)`);
+  const messageNames = new Set(messageColumns.map((c) => c.name));
+  if (!messageNames.has('client_message_id')) await db.exec(`ALTER TABLE messages ADD COLUMN client_message_id TEXT`);
+  const prefColumns = await db.all(`PRAGMA table_info(user_preferences)`);
+  const prefNames = new Set(prefColumns.map((c) => c.name));
+  if (!prefNames.has('memory_enabled')) await db.exec(`ALTER TABLE user_preferences ADD COLUMN memory_enabled INTEGER NOT NULL DEFAULT 1`);
+  if (!prefNames.has('personalized_responses')) await db.exec(`ALTER TABLE user_preferences ADD COLUMN personalized_responses INTEGER NOT NULL DEFAULT 1`);
+  if (!prefNames.has('timezone')) await db.exec(`ALTER TABLE user_preferences ADD COLUMN timezone TEXT NOT NULL DEFAULT 'UTC'`);
+  const providerColumns = await db.all(`PRAGMA table_info(provider_events)`);
+  const providerNames = new Set(providerColumns.map((c) => c.name));
+  if (!providerNames.has('detail_json')) await db.exec(`ALTER TABLE provider_events ADD COLUMN detail_json TEXT`);
+  await db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_client_id ON messages(user_id, client_message_id) WHERE client_message_id IS NOT NULL`);
+  await db.exec(`CREATE TABLE IF NOT EXISTS device_tokens (id INTEGER PRIMARY KEY AUTOINCREMENT,user_id INTEGER NOT NULL,expo_push_token TEXT NOT NULL UNIQUE,enabled INTEGER NOT NULL DEFAULT 1,platform TEXT,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE)`);
+  await db.exec(`CREATE INDEX IF NOT EXISTS idx_device_tokens_user ON device_tokens(user_id, enabled)`);
+}
+
+async function connectDb(dbPath) {
+  fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+  db = await open({ filename: dbPath, driver: sqlite3.Database });
+  await db.exec(fs.readFileSync(schemaPath, 'utf8'));
+  await migrateLegacyColumns();
+  await migrateSemanticMemory();
+  await migratePhase15to30();
+  await seedCompatibilityData();
+  const now = new Date().toISOString();
+  await db.run(
+    `INSERT INTO schema_meta(key,value,updated_at) VALUES('schema_version',?,?)
+     ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at`,
+    String(SCHEMA_VERSION), now,
+  );
+  return db;
+}
+
+function getDb() {
+  if (!db) throw new Error('SQLite database is not connected');
+  return db;
+}
+
+async function closeDb() {
+  if (db) await db.close();
+  db = undefined;
+}
+
+module.exports = { connectDb, getDb, closeDb, SCHEMA_VERSION, schemaPath };
