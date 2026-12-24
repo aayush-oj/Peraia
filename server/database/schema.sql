@@ -501,3 +501,35 @@ CREATE TABLE IF NOT EXISTS puter_user_links (
   linked_at TEXT NOT NULL,
   FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
 );
+
+
+-- Canonical conversation mapping and training candidates are constrained to owner-scoped rows.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_conversations_user_id_pair ON conversations(user_id,id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_user_conversation_id_pair ON messages(user_id,conversation_id,id);
+
+CREATE TABLE IF NOT EXISTS user_lifetime_conversations (
+  user_id INTEGER PRIMARY KEY,
+  conversation_id INTEGER NOT NULL UNIQUE,
+  created_at TEXT NOT NULL,
+  FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE,
+  FOREIGN KEY(user_id,conversation_id) REFERENCES conversations(user_id,id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS training_records (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL,
+  conversation_id INTEGER NOT NULL,
+  user_message_id INTEGER NOT NULL,
+  assistant_message_id INTEGER NOT NULL UNIQUE,
+  user_text TEXT NOT NULL,
+  assistant_text TEXT NOT NULL,
+  model TEXT NOT NULL,
+  prompt_version TEXT NOT NULL,
+  consent_version TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  FOREIGN KEY(user_id,conversation_id) REFERENCES conversations(user_id,id) ON DELETE CASCADE,
+  FOREIGN KEY(user_id,conversation_id,user_message_id) REFERENCES messages(user_id,conversation_id,id) ON DELETE CASCADE,
+  FOREIGN KEY(user_id,conversation_id,assistant_message_id) REFERENCES messages(user_id,conversation_id,id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_training_records_user_created ON training_records(user_id,created_at);
+

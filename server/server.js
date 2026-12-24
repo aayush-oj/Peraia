@@ -108,7 +108,7 @@ async function start() {
   const server = app.listen(config.port, '0.0.0.0', () => {
     console.log(`✨ Peraia backend running on http://0.0.0.0:${config.port}`);
     console.log(`🗃️ SQLite: ${config.sqlitePath}`);
-    console.log(`🔁 Provider failover: ${config.providerOrder.join(',')}`);
+    console.log('🤖 Web AI: Puter.js → Google Gemini 3.5 Flash-Lite (no provider fallback)');
   });
 
   const shutdown = async () => {

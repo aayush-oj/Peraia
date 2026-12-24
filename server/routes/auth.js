@@ -10,11 +10,10 @@ function sendSession(req, res, session, user, status = 200) {
   const response = { expiresAt: session.expiresAt, user: toUser(user) };
   if (req.get('x-peraia-client') === 'web') {
     const production = process.env.NODE_ENV === 'production';
-    const sameSite = String(process.env.PERAIA_COOKIE_SAME_SITE || 'lax').toLowerCase();
     res.cookie('peraia_session', session.token, {
       httpOnly: true,
       secure: production,
-      sameSite: ['lax', 'strict', 'none'].includes(sameSite) ? sameSite : 'lax',
+      sameSite: COOKIE_SAME_SITE,
       path: '/',
       maxAge: 30 * 24 * 60 * 60 * 1000,
     });
@@ -103,13 +102,13 @@ router.post('/login', async (req, res) => {
 
 router.post('/logout', requireAuth, async (req, res) => {
   await getDb().run('UPDATE auth_sessions SET revoked_at=? WHERE id=?', new Date().toISOString(), req.sessionId);
-  res.clearCookie('peraia_session', { path: '/', httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: process.env.PERAIA_COOKIE_SAME_SITE || 'lax' });
+  res.clearCookie('peraia_session', { path: '/', httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: COOKIE_SAME_SITE });
   res.json({ ok: true });
 });
 
 router.post('/logout-all', requireAuth, async (req, res) => {
   await getDb().run('UPDATE auth_sessions SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL', new Date().toISOString(), Number(req.auth.sub));
-  res.clearCookie('peraia_session', { path: '/', httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: process.env.PERAIA_COOKIE_SAME_SITE || 'lax' });
+  res.clearCookie('peraia_session', { path: '/', httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: COOKIE_SAME_SITE });
   res.json({ ok: true });
 });
 

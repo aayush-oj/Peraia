@@ -7,7 +7,7 @@ declare global {
         isSignedIn(): boolean;
         signIn(options?: { attempt_temp_user_creation?: boolean; request_auth?: boolean }): Promise<unknown>;
         signOut(): Promise<void>;
-        getUser(): Promise<{ username?: string; uuid?: string; email?: string }>;
+        getUser(): Promise<{ uuid: string; username?: string; email_confirmed?: boolean; is_temp?: boolean }>;
       };
       ai: {
         chat(

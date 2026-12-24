@@ -1,0 +1,40 @@
+name: Peraia web-first checks
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [feature/web-puter-gemini25]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  web-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: web/package.json
+      - name: Install web dependencies
+        run: npm install --prefix web
+      - name: Typecheck and build web app
+        run: npm run build:web
+
+  backend-regressions:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - name: Install backend dependencies
+        run: npm ci --prefix server
+      - name: Run backend and data-isolation tests
+        run: npm --prefix server run check

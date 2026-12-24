@@ -41,6 +41,9 @@ async function ensureLifetimeConversation(userId) {
       'INSERT INTO user_lifetime_conversations(user_id,conversation_id,created_at) VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET conversation_id=excluded.conversation_id',
       uid, Number(canonical.id), now,
     );
+    for (const oldId of ids) {
+      await db.run('DELETE FROM conversations WHERE id=? AND user_id=?', oldId, uid);
+    }
     await db.run('COMMIT');
   } catch (error) {
     await db.run('ROLLBACK');

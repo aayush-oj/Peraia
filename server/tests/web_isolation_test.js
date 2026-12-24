@@ -36,6 +36,8 @@ const path = require('node:path');
     const merged = await ensureLifetimeConversation(a);
     const moved = await db.get('SELECT conversation_id FROM messages WHERE user_id=? AND text=?', a, 'I like green tea and mountains');
     assert.equal(String(moved.conversation_id), merged.id);
+    const remainingConversations = await db.get('SELECT COUNT(*) AS n FROM conversations WHERE user_id=?', a);
+    assert.equal(remainingConversations.n, 1, 'old empty conversation shells should be removed after a lossless merge');
 
     const relevantA = await retrieveRelevantPastMessages(a, ca.id, 'Do you remember green tea?', 8);
     const relevantB = await retrieveRelevantPastMessages(b, cb.id, 'green tea', 8);
@@ -51,6 +53,20 @@ const path = require('node:path');
     const countB = await db.get('SELECT COUNT(*) n FROM training_records WHERE user_id=?', b);
     assert.equal(countA.n, 1);
     assert.equal(countB.n, 0);
+
+    const foreignUserMessage = await db.run(
+      'INSERT INTO messages(user_id,conversation_id,role,text,created_at) VALUES(?,?,?,?,?)',
+      b, Number(cb.id), 'user', 'private to B', now,
+    );
+    await assert.rejects(
+      db.run(
+        "INSERT INTO training_records(user_id,conversation_id,user_message_id,assistant_message_id,user_text,assistant_text,model,prompt_version,consent_version,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+        a, Number(ca.id), foreignUserMessage.lastID, assistantMessage.lastID,
+        'not A data', 'not A data', 'google/gemini-3.5-flash-lite', 'test', 'explicit-opt-in-v1', now,
+      ),
+      /FOREIGN KEY constraint failed/,
+      'the database must reject training rows that reference another user’s message',
+    );
     console.log('WEB DATA ISOLATION + LIFETIME HISTORY TEST: PASS');
   } finally {
     await closeDb();

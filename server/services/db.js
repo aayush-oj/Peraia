@@ -5,7 +5,7 @@ const sqlite3 = require('sqlite3');
 
 let db;
 
-const SCHEMA_VERSION = 32;
+const SCHEMA_VERSION = 33;
 const schemaPath = path.join(__dirname, '..', 'database', 'schema.sql');
 
 async function seedCompatibilityData() {
@@ -121,15 +121,17 @@ async function migrateWebFirst() {
   if (!prefNames.has('training_consent')) {
     await db.exec('ALTER TABLE user_preferences ADD COLUMN training_consent INTEGER NOT NULL DEFAULT 0');
   }
+
   await db.exec(`
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_conversations_user_id_pair ON conversations(user_id,id);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_user_conversation_id_pair ON messages(user_id,conversation_id,id);
     CREATE TABLE IF NOT EXISTS user_lifetime_conversations (
       user_id INTEGER PRIMARY KEY,
       conversation_id INTEGER NOT NULL UNIQUE,
       created_at TEXT NOT NULL,
       FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE,
-      FOREIGN KEY(conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
+      FOREIGN KEY(user_id,conversation_id) REFERENCES conversations(user_id,id) ON DELETE CASCADE
     );
-    CREATE INDEX IF NOT EXISTS idx_lifetime_conversation_id ON user_lifetime_conversations(conversation_id);
     CREATE TABLE IF NOT EXISTS puter_user_links (
       user_id INTEGER PRIMARY KEY,
       puter_user_hash TEXT NOT NULL UNIQUE,
@@ -149,13 +151,58 @@ async function migrateWebFirst() {
       prompt_version TEXT NOT NULL,
       consent_version TEXT NOT NULL,
       created_at TEXT NOT NULL,
-      FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE,
-      FOREIGN KEY(conversation_id) REFERENCES conversations(id) ON DELETE CASCADE,
-      FOREIGN KEY(user_message_id) REFERENCES messages(id) ON DELETE CASCADE,
-      FOREIGN KEY(assistant_message_id) REFERENCES messages(id) ON DELETE CASCADE
+      FOREIGN KEY(user_id,conversation_id) REFERENCES conversations(user_id,id) ON DELETE CASCADE,
+      FOREIGN KEY(user_id,conversation_id,user_message_id) REFERENCES messages(user_id,conversation_id,id) ON DELETE CASCADE,
+      FOREIGN KEY(user_id,conversation_id,assistant_message_id) REFERENCES messages(user_id,conversation_id,id) ON DELETE CASCADE
     );
-    CREATE INDEX IF NOT EXISTS idx_training_records_user_created ON training_records(user_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_training_records_user_created ON training_records(user_id,created_at);
   `);
+
+  // Upgrade the first web preview's single-column relationships to ownership-safe composite FKs.
+  const existingFks = await db.all('PRAGMA foreign_key_list(training_records)');
+  const conversationFkGroups = new Map();
+  for (const fk of existingFks.filter(item => item.table === 'conversations')) {
+    if (!conversationFkGroups.has(fk.id)) conversationFkGroups.set(fk.id, new Set());
+    conversationFkGroups.get(fk.id).add(fk.from);
+  }
+  const hasCompositeConversationFk = [...conversationFkGroups.values()].some(columns =>
+    columns.has('user_id') && columns.has('conversation_id')
+  );
+  if (!hasCompositeConversationFk && existingFks.length) {
+    await db.exec('BEGIN IMMEDIATE');
+    try {
+      await db.exec(`
+        CREATE TABLE training_records_v33 (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          user_id INTEGER NOT NULL,
+          conversation_id INTEGER NOT NULL,
+          user_message_id INTEGER NOT NULL,
+          assistant_message_id INTEGER NOT NULL UNIQUE,
+          user_text TEXT NOT NULL,
+          assistant_text TEXT NOT NULL,
+          model TEXT NOT NULL,
+          prompt_version TEXT NOT NULL,
+          consent_version TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          FOREIGN KEY(user_id,conversation_id) REFERENCES conversations(user_id,id) ON DELETE CASCADE,
+          FOREIGN KEY(user_id,conversation_id,user_message_id) REFERENCES messages(user_id,conversation_id,id) ON DELETE CASCADE,
+          FOREIGN KEY(user_id,conversation_id,assistant_message_id) REFERENCES messages(user_id,conversation_id,id) ON DELETE CASCADE
+        );
+        INSERT INTO training_records_v33(id,user_id,conversation_id,user_message_id,assistant_message_id,user_text,assistant_text,model,prompt_version,consent_version,created_at)
+        SELECT id,user_id,conversation_id,user_message_id,assistant_message_id,user_text,assistant_text,model,prompt_version,consent_version,created_at
+        FROM training_records;
+        DROP TABLE training_records;
+        ALTER TABLE training_records_v33 RENAME TO training_records;
+        CREATE INDEX IF NOT EXISTS idx_training_records_user_created ON training_records(user_id,created_at);
+      `);
+      await db.exec('COMMIT');
+    } catch (error) {
+      await db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+  const violations = await db.all('PRAGMA foreign_key_check(training_records)');
+  if (violations.length) throw new Error('Training dataset contains cross-owner or orphaned references; migration stopped.');
 }
 
 async function connectDb(dbPath) {

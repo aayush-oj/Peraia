@@ -16,7 +16,7 @@ router.post('/verify', async (req, res) => {
     const userId = Number(req.auth.sub);
     const hash = hashPuterId(req.body?.uuid);
     const row = await getDb().get('SELECT puter_user_hash FROM puter_user_links WHERE user_id=?', userId);
-    res.json({ linked: Boolean(row && row.puter_user_hash === hash) });
+    res.json({ linked: Boolean(row && row.puter_user_hash === hash), hasLink: Boolean(row) });
   } catch (error) {
     res.status(400).json({ error: error.message || 'Unable to verify the Puter account.' });
   }

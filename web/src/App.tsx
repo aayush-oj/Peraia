@@ -50,7 +50,7 @@ function timeLabel(value: string) {
 function App() {
   const [user, setUser] = useState<User | null>(null);
   const [puterReady, setPuterReady] = useState(false);
-  const [puterUser, setPuterUser] = useState<{ username?: string; email?: string } | null>(null);
+  const [puterUser, setPuterUser] = useState<{ uuid: string; username?: string; email?: string } | null>(null);
   const [checking, setChecking] = useState(true);
   const [mode, setMode] = useState<"login" | "register">("register");
   const [email, setEmail] = useState("");
@@ -79,9 +79,28 @@ function App() {
     const p = window.puter;
     if (!p) { setPuterReady(false); return; }
     setPuterReady(true);
-    if (p.auth.isSignedIn()) {
-      try { setPuterUser(await p.auth.getUser()); } catch { setPuterUser(null); }
-    } else setPuterUser(null);
+    if (!p.auth.isSignedIn()) { setPuterUser(null); return; }
+    try {
+      const identity = await p.auth.getUser();
+      if (!identity?.uuid) throw new Error("Puter did not return a stable account identifier.");
+      const status = await api<{ linked: boolean; hasLink: boolean }>("/puter-link/verify", {
+        method: "POST", body: JSON.stringify({ uuid: identity.uuid }),
+      });
+      if (status.linked) {
+        setPuterUser(identity);
+        return;
+      }
+      if (!status.hasLink) {
+        await api("/puter-link", { method: "PUT", body: JSON.stringify({ uuid: identity.uuid, username: identity.username || "" }) });
+        setPuterUser(identity);
+        return;
+      }
+      setPuterUser(null);
+      setPageError("This Peraia account is linked to a different Puter account. Use “Switch Puter account” to reconnect the intended account.");
+    } catch (error) {
+      setPuterUser(null);
+      setPageError(error instanceof Error ? error.message : "Unable to verify your Puter account.");
+    }
   }, []);
 
   const loadWorkspace = useCallback(async () => {
@@ -156,16 +175,26 @@ function App() {
     setPageError("");
     try {
       if (!window.puter) throw new Error("Puter.js is still loading. Refresh the page and try again.");
-      await window.puter.auth.signIn();
-      await refreshPuter();
+      // This is an explicit user click, so Puter can safely open its account picker.
+      await window.puter.auth.signIn({ request_auth: true });
+      const identity = await window.puter.auth.getUser();
+      if (!identity?.uuid) throw new Error("Puter did not return a stable account identifier.");
+      // Explicit reconnect permits replacing this Peraia account's previous link,
+      // but the database uniqueness constraint prevents sharing one Puter identity across Peraia users.
+      await api("/puter-link", { method: "PUT", body: JSON.stringify({ uuid: identity.uuid, username: identity.username || "" }) });
+      setPuterUser(identity);
     } catch (error) {
+      setPuterUser(null);
       setPageError(error instanceof Error ? error.message : "Puter authorization was not completed.");
     }
   }
 
   async function disconnectPuter() {
-    try { await window.puter?.auth.signOut(); setPuterUser(null); }
-    catch (error) { setPageError(error instanceof Error ? error.message : "Unable to disconnect Puter."); }
+    try {
+      await api("/puter-link", { method: "DELETE", body: "{}" });
+      await window.puter?.auth.signOut();
+      setPuterUser(null);
+    } catch (error) { setPageError(error instanceof Error ? error.message : "Unable to disconnect Puter."); }
   }
 
   async function signOut() {
@@ -184,7 +213,7 @@ function App() {
     try {
       prepared = await api("/puter-chat/prepare", {
         method: "POST",
-        body: JSON.stringify({ message: text, clientMessageId: localUser.id }),
+        body: JSON.stringify({ message: text, clientMessageId: localUser.id, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
       });
       setConversation(prepared.conversation);
       if (prepared.safetyReply) {
@@ -314,7 +343,7 @@ function App() {
         <p>Peraia uses your own Puter account to access Google Gemini. Puter manages authorization and your individual allowance. Peraia never asks you for an AI API key.</p>
         <div className="connect-detail"><div className="model-dot"/><div><b>Google Gemini 3.5 Flash-Lite</b><span>Gemini only · no cross-provider fallback</span></div><Check size={17}/></div>
         {pageError && <div className="error-note">{pageError}</div>}
-        <button className="primary-btn full" disabled={!puterReady} onClick={connectPuter}>{puterReady ? "Continue with Puter" : "Loading Puter.js…"} <ArrowUpRight size={17}/></button>
+        <button className="primary-btn full" disabled={!puterReady} onClick={connectPuter}>{puterReady ? "Connect / switch Puter account" : "Loading Puter.js…"} <ArrowUpRight size={17}/></button>
         <button className="text-btn" onClick={signOut}>Use a different Peraia account</button>
       </div>
     </main>
@@ -324,7 +353,7 @@ function App() {
     <div className="app-shell">
       <aside className={mobileSidebar ? "sidebar open" : "sidebar"}>
         <div className="sidebar-head"><div className="brand-lockup"><div className="brand-mark">P</div><span>peraia</span></div><button className="icon-btn mobile-only" onClick={() => setMobileSidebar(false)}><X size={18}/></button></div>
-        <button className="new-chat" onClick={() => { setMessages([]); setMobileSidebar(false); }}><SquarePen size={16}/> <span>Lifetime conversation</span><span className="new-pill">ONE</span></button>
+        <div className="new-chat" aria-label="One continuous conversation"><SquarePen size={16}/> <span>Lifetime conversation</span><span className="new-pill">ONE</span></div>
         <div className="sidebar-section"><span className="section-label">YOUR SPACE</span><button className={memoryOpen ? "nav-item selected" : "nav-item"} onClick={() => { setMemoryOpen(v => !v); setSettingsOpen(false); }}><Brain size={17}/> Memories <span className="nav-count">{memories.length}</span></button><button className={settingsOpen ? "nav-item selected" : "nav-item"} onClick={() => { setSettingsOpen(v => !v); setMemoryOpen(false); }}><Settings2 size={17}/> Companion settings</button></div>
         <div className="sidebar-spacer"/>
         <div className="sidebar-model"><div className="model-icon"><Zap size={15}/></div><div><b>Gemini 3.5 Flash-Lite</b><span>Google · via Puter</span></div><span className="online-dot"/></div>

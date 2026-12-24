@@ -42,10 +42,19 @@ router.post('/prepare', async (req, res) => {
     const profile = normalizeProfile(toUser(userRow)?.profile || parseJson(userRow.profile_json, {}));
     const prefs = await getDb().get('SELECT * FROM user_preferences WHERE user_id=?', userId);
     const timezone = String(req.body?.timeZone || prefs?.timezone || 'UTC').slice(0, 80);
+    try {
+      new Intl.DateTimeFormat('en-US', { timeZone: timezone }).format(new Date());
+      if (prefs?.timezone !== timezone) {
+        await getDb().run('UPDATE user_preferences SET timezone=?,updated_at=? WHERE user_id=?', timezone, new Date().toISOString(), userId);
+      }
+    } catch {
+      return res.status(400).json({ error: 'Invalid time zone.' });
+    }
+    let safety = null;
     if (!savedUser) {
       const emotion = analyzeEmotion({ text: message });
       const legacy = legacyEmotion(emotion);
-      const safety = await assessInput({ userId, conversationId, text: message });
+      safety = await assessInput({ userId, conversationId, text: message });
       savedUser = await saveMessage(userId, conversationId, 'user', message, legacy, null, {
         source: 'peraia-web',
         promptVersion: PROMPT_VERSION,
@@ -70,7 +79,7 @@ router.post('/prepare', async (req, res) => {
 
     const emotionAnalysis = analyzeEmotion({ text: message });
     const emotion = legacyEmotion(emotionAnalysis);
-    const safety = await assessInput({ userId, conversationId, text: message });
+    if (!safety) safety = await assessInput({ userId, conversationId, text: message });
     if (safety.level === 'high') {
       const previousSafetyReply = await getDb().get(
         "SELECT * FROM messages WHERE user_id=? AND conversation_id=? AND role='assistant' AND provider='safety-policy' AND id>? ORDER BY id ASC LIMIT 1",
