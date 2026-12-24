@@ -2,7 +2,7 @@
 
 Peraia is a browser-first conversational companion with one continuous, account-scoped conversation, long-term memory retrieval, emotion-aware response policy, companion-persona settings, and opt-in data export for future fine-tuning work.
 
-The original Expo/React Native client remains in the repository as a legacy client. The new product entry point is `web/`.
+The original Expo/React Native client remains in the repository as reference code. Its old direct-provider `/chat` endpoint is intentionally retired (HTTP 410); the supported product entry point on this branch is `web/`.
 
 ## Product architecture
 

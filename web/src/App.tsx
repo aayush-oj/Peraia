@@ -248,7 +248,7 @@ function App() {
       }
       answer = answer.trim();
       if (!answer) throw new Error("Gemini returned an empty response. Please try again.");
-      const completed = await api("/puter-chat/complete", {
+      const completed = await api<{ assistantMessage: { id: string; text: string; time: string } }>("/puter-chat/complete", {
         method: "POST",
         body: JSON.stringify({
           conversationId: prepared.conversation.id,

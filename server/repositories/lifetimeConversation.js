@@ -1,16 +1,29 @@
 const { getDb } = require('../services/db');
 const { createConversation } = require('./conversations');
 
+// SQLite is accessed through one shared connection. Serialize all lifetime-thread
+// transactions so concurrent requests cannot overlap BEGIN/COMMIT on that connection.
+let databaseQueue = Promise.resolve();
+
+async function withDatabaseLock(task) {
+  const previous = databaseQueue;
+  let release;
+  databaseQueue = new Promise(resolve => { release = resolve; });
+  await previous;
+  try { return await task(); }
+  finally { release(); }
+}
+
 async function ensureLifetimeConversation(userId) {
   const db = getDb();
   const uid = Number(userId);
   if (!Number.isInteger(uid) || uid <= 0) throw new Error('A valid user ID is required.');
 
-  // Serialize the read/create/merge sequence. Concurrent first requests for one
-  // account must not create two canonical lifetime conversations.
-  await db.run('BEGIN IMMEDIATE');
-  let canonicalId;
-  try {
+  return withDatabaseLock(async () => {
+    // BEGIN IMMEDIATE protects the canonical thread across separate database connections.
+    await db.run('BEGIN IMMEDIATE');
+    let canonicalId;
+    try {
     const mapped = await db.get(
       'SELECT c.* FROM user_lifetime_conversations l JOIN conversations c ON c.id=l.conversation_id WHERE l.user_id=? AND c.user_id=?',
       uid, uid,
@@ -25,6 +38,29 @@ async function ensureLifetimeConversation(userId) {
 
     const ids = existing.map(row => Number(row.id)).filter(id => id !== canonicalId);
     const now = new Date().toISOString();
+
+    // Reminder jobs can embed the conversation ID in JSON; keep them attached
+    // to the canonical thread before old conversation shells are removed.
+    if (ids.length) {
+      const notificationJobs = await db.all(
+        'SELECT id,payload_json FROM notification_jobs WHERE user_id=?',
+        uid,
+      );
+      for (const job of notificationJobs) {
+        try {
+          const payload = JSON.parse(job.payload_json || '{}');
+          if (ids.includes(Number(payload.conversationId))) {
+            payload.conversationId = canonicalId;
+            await db.run(
+              'UPDATE notification_jobs SET payload_json=?,updated_at=? WHERE id=? AND user_id=?',
+              JSON.stringify(payload), now, Number(job.id), uid,
+            );
+          }
+        } catch {
+          // Keep malformed legacy jobs untouched rather than losing a reminder.
+        }
+      }
+    }
 
     for (const oldId of ids) {
       for (const table of ['messages', 'risk_events', 'agent_events', 'safety_events']) {
@@ -57,8 +93,9 @@ async function ensureLifetimeConversation(userId) {
     throw error;
   }
 
-  const row = await db.get('SELECT * FROM conversations WHERE id=? AND user_id=?', canonicalId, uid);
-  return normalize(row);
+    const row = await db.get('SELECT * FROM conversations WHERE id=? AND user_id=?', canonicalId, uid);
+    return normalize(row);
+  });
 }
 
 async function findLifetimeConversation(userId) {

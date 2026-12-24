@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const { ensureLifetimeConversation, retrieveRelevantPastMessages } = require('../repositories/lifetimeConversation');
 const { connectDb, closeDb, getDb } = require('../services/db');
+const { localParts } = require('../companion/temporal');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -12,6 +13,11 @@ const path = require('node:path');
     await connectDb(dbPath);
     const db = getDb();
     const now = new Date().toISOString();
+    assert.equal(
+      localParts(new Date('2026-09-14T18:15:00.000Z'), 'Asia/Kathmandu').hour,
+      0,
+      'local midnight must be represented as hour 0, not 24',
+    );
     const insertUser = async email => {
       const result = await db.run(
         "INSERT INTO users(email,password_hash,created_at,updated_at,profile_json,onboarding_json) VALUES(?,?,?,?,?,?)",
@@ -26,9 +32,15 @@ const path = require('node:path');
     const ca = await ensureLifetimeConversation(a);
     const cb = await ensureLifetimeConversation(b);
     assert.notEqual(ca.id, cb.id);
-    const first = await ensureLifetimeConversation(a);
-    const second = await ensureLifetimeConversation(a);
-    assert.equal(first.id, second.id, 'repeated calls must return the same canonical lifetime conversation');
+    const c = await insertUser('c@example.test');
+    const simultaneousFirstReads = await Promise.all([
+      ensureLifetimeConversation(c),
+      ensureLifetimeConversation(c),
+      ensureLifetimeConversation(c),
+    ]);
+    assert.equal(new Set(simultaneousFirstReads.map(value => value.id)).size, 1, 'simultaneous first reads must resolve to one lifetime thread');
+    const cConversationCount = await db.get('SELECT COUNT(*) AS n FROM conversations WHERE user_id=?', c);
+    assert.equal(cConversationCount.n, 1, 'concurrent first reads must create exactly one conversation');
 
     const old = await db.run('INSERT INTO conversations(user_id,title,created_at,updated_at) VALUES(?,?,?,?)', a, 'Old chat', now, now);
     await db.run('INSERT INTO messages(user_id,conversation_id,role,text,created_at) VALUES(?,?,?,?,?)', a, old.lastID, 'user', 'I like green tea and mountains', now);
