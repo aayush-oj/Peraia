@@ -293,7 +293,7 @@ END;
 
 const ID_TABLES = new Set([
   'users','auth_sessions','conversations','messages','memories','memory_events',
-  'emotional_states','risk_events','notification_jobs','checkins','agent_events',
+  /* emotional_states is keyed by user_id; it has no id column. */'risk_events','notification_jobs','checkins','agent_events',
   'safety_events','provider_events','device_tokens','companion_entities',
   'companion_relations','companion_events','companion_goals','companion_intentions',
   'companion_problems','companion_threads','companion_beliefs','companion_routines',
