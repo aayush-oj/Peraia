@@ -2,8 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDown, ArrowUpRight, Brain, Check, ChevronDown, CircleHelp, Clock3,
   Heart, LogOut, Menu, MessageCircle, Moon, MoreHorizontal, Plus, Send,
-  Settings2, ShieldCheck, Sparkles, SquarePen, Sun, UserRound, X, Zap,
+  Settings2, ShieldCheck, Sparkles, SquarePen, Sun, UserRound, X, Zap, Eye, EyeOff,
 } from "lucide-react";
+import PeraiaMascot from "./PeraiaMascot";
 
 const API = (import.meta.env.VITE_API_BASE_URL || (import.meta.env.DEV ? "http://localhost:8091" : "/api")).replace(/\/$/, "");
 type User = { id: string; email: string; profile: Profile; onboarding?: { completed?: boolean } };
@@ -57,6 +58,9 @@ function App() {
   const [mode, setMode] = useState<"login" | "register">("register");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [passwordVisible, setPasswordVisible] = useState(false);
+  const [confirmVisible, setConfirmVisible] = useState(false);
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState("");
   const [messages, setMessages] = useState<Message[]>([]);
@@ -140,6 +144,14 @@ function App() {
 
   async function authenticate() {
     setAuthError("");
+    if (mode === "register" && password !== confirmPassword) {
+      setAuthError("Your passwords do not match. Please check both fields.");
+      return;
+    }
+    if (password.length < 8) {
+      setAuthError("Use at least 8 characters for your password.");
+      return;
+    }
     setAuthBusy(true);
     try {
       const result = await api<{ user: User }>(`/auth/${mode === "login" ? "login" : "register"}`, {
@@ -298,33 +310,71 @@ function App() {
   if (checking) return <div className="boot"><div className="brand-mark">P</div><p>Preparing your space…</p></div>;
 
   if (!user) return (
-    <main className="auth-shell">
-      <div className="auth-art">
-        <div className="orb orb-one"/><div className="orb orb-two"/>
-        <div className="auth-brand"><div className="brand-mark">P</div><span>peraia</span></div>
-        <div className="auth-copy"><span className="eyebrow">A LITTLE MORE HUMAN, A LITTLE LESS ALONE</span><h1>A space that<br/><em>remembers you.</em></h1><p>Thoughtful conversation, gentle continuity, and a companion that learns what matters to you.</p></div>
-        <div className="auth-foot"><span><ShieldCheck size={15}/> Your account. Your conversations. Your control.</span><span>01 / 03</span></div>
-      </div>
-      <section className="auth-panel">
-        <div className="auth-card">
-          <div className="small-mark"><Sparkles size={17}/></div>
-          <span className="eyebrow dark">WELCOME TO PERAIA</span>
-          <h2>{mode === "login" ? "Welcome back." : "Make room for a better conversation."}</h2>
-          <p className="muted">Create one Peraia account to sign in, chat and keep your information together.</p>
-          <div className="auth-tabs"><button className={mode === "register" ? "active" : ""} onClick={() => setMode("register")}>Create account</button><button className={mode === "login" ? "active" : ""} onClick={() => setMode("login")}>Sign in</button></div>
-          <label>Email address<input type="email" autoComplete="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="you@example.com"/></label>
-          <label>Password<input type="password" autoComplete={mode === "login" ? "current-password" : "new-password"} value={password} onChange={e => setPassword(e.target.value)} placeholder="At least 8 characters"/></label>
-          {authError && <div className="error-note">{authError}</div>}
-          <button className="primary-btn full" disabled={authBusy || !email.trim() || password.length < 8} onClick={authenticate}>{authBusy ? "Opening your space…" : mode === "login" ? "Sign in to Peraia" : "Create my account"} <ArrowUpRight size={17}/></button>
-          <div className="auth-note"><ShieldCheck size={14}/> Your Peraia account manages your login, conversations and memories.</div>
-        </div>
+    <main className="auth-shell reference-auth-shell">
+      <section className="auth-panel reference-auth-panel">
+        <form className="auth-card reference-auth-card" onSubmit={event => { event.preventDefault(); void authenticate(); }}>
+          <div className="reference-brand"><span className="reference-brand-mark">p</span><span>peraia</span></div>
+          <div className="reference-auth-heading">
+            <span className="eyebrow dark">{mode === "login" ? "WELCOME BACK" : "YOUR SPACE STARTS HERE"}</span>
+            <h2>{mode === "login" ? "Good to see you again." : "A little closer, every day."}</h2>
+            <p className="muted">{mode === "login" ? "Sign in to continue your conversations and pick up right where you left off." : "One account for your conversations, memories and everything that makes your space yours."}</p>
+          </div>
+          <div className="auth-tabs reference-auth-tabs">
+            <button type="button" className={mode === "register" ? "active" : ""} onClick={() => { setMode("register"); setAuthError(""); setConfirmPassword(""); }}>Create account</button>
+            <button type="button" className={mode === "login" ? "active" : ""} onClick={() => { setMode("login"); setAuthError(""); setConfirmPassword(""); }}>Sign in</button>
+          </div>
+          <label className="reference-field">Email address
+            <input type="email" autoComplete="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="you@example.com" required />
+          </label>
+          <label className="reference-field">Password
+            <span className="reference-password-wrap">
+              <input type={passwordVisible ? "text" : "password"} autoComplete={mode === "login" ? "current-password" : "new-password"} value={password} onChange={e => setPassword(e.target.value)} placeholder="At least 8 characters" minLength={8} required />
+              <button type="button" className="password-visibility" aria-label={passwordVisible ? "Hide password" : "Show password"} onClick={() => setPasswordVisible(value => !value)}>{passwordVisible ? <EyeOff size={17}/> : <Eye size={17}/>}</button>
+            </span>
+          </label>
+          {mode === "register" && <>
+            <label className="reference-field">Confirm password
+              <span className="reference-password-wrap">
+                <input type={confirmVisible ? "text" : "password"} autoComplete="new-password" value={confirmPassword} onChange={e => setConfirmPassword(e.target.value)} placeholder="Enter your password again" minLength={8} required />
+                <button type="button" className="password-visibility" aria-label={confirmVisible ? "Hide confirmation" : "Show confirmation"} onClick={() => setConfirmVisible(value => !value)}>{confirmVisible ? <EyeOff size={17}/> : <Eye size={17}/>}</button>
+              </span>
+            </label>
+            <div className="reference-password-meta">
+              <span>Password strength</span>
+              <div className="reference-strength" aria-label={password.length >= 12 && /[A-Z]/.test(password) && /[0-9]/.test(password) && /[^A-Za-z0-9]/.test(password) ? "Strong password" : password.length >= 8 ? "Fair password" : "Password too short"}>
+                {[0,1,2,3].map(index => <i key={index} className={password.length >= (index === 0 ? 8 : index === 1 ? 10 : index === 2 ? 12 : 14) ? "filled" : ""}/>)}
+              </div>
+              <span>{password.length >= 14 && /[A-Z]/.test(password) && /[0-9]/.test(password) && /[^A-Za-z0-9]/.test(password) ? "Strong" : password.length >= 8 ? "Keep it unique" : "8+ characters"}</span>
+            </div>
+          </>}
+          {mode === "register" && confirmPassword && password !== confirmPassword && <div className="reference-inline-error">Passwords do not match yet.</div>}
+          {authError && <div className="error-note" role="alert">{authError}</div>}
+          <button className="primary-btn full reference-submit" type="submit" disabled={authBusy || !email.trim() || password.length < 8 || (mode === "register" && !confirmPassword)}>
+            {authBusy ? "Opening your space…" : mode === "login" ? "Sign in to Peraia" : "Create my account"} <ArrowUpRight size={17}/>
+          </button>
+          <div className="auth-note reference-auth-note"><ShieldCheck size={14}/> Your Peraia account keeps your login, conversations and memories together.</div>
+          <div className="reference-auth-legal">By continuing, you agree to use Peraia thoughtfully and keep your account secure.</div>
+        </form>
       </section>
+      <aside className="auth-art reference-auth-art">
+        <div className="reference-art-glow reference-art-glow-one"/>
+        <div className="reference-art-glow reference-art-glow-two"/>
+        <div className="auth-brand reference-hero-brand"><span className="reference-brand-mark">p</span><span>peraia</span></div>
+        <div className="reference-hero-content">
+          <PeraiaMascot className="reference-auth-mascot"/>
+          <span className="eyebrow">A LITTLE CLOSER</span>
+          <h1>Talk. Feel heard.<br/><em>Grow at your pace.</em></h1>
+          <p>A thoughtful companion for the little things, the big things, and everything in between.</p>
+        </div>
+        <div className="auth-foot reference-auth-foot"><span><ShieldCheck size={15}/> Private by design. Yours to shape.</span><span>PERAIA</span></div>
+      </aside>
     </main>
   );
 
   if (user && setupRequired) return (
     <main className="connect-shell">
-      <div className="connect-card setup-card">
+      <div className="connect-card setup-card reference-setup-card">
+        <div className="reference-setup-mascot"><PeraiaMascot className="setup-mascot"/></div>
         <div className="brand-mark">P</div>
         <span className="eyebrow dark">LET'S MAKE THIS YOURS</span>
         <h1>How should Peraia know you?</h1>
@@ -372,7 +422,7 @@ function App() {
         <div className="new-chat" aria-label="One continuous conversation"><SquarePen size={16}/> <span>Lifetime conversation</span><span className="new-pill">ONE</span></div>
         <div className="sidebar-section"><span className="section-label">YOUR SPACE</span><button className={memoryOpen ? "nav-item selected" : "nav-item"} onClick={() => { setMemoryOpen(v => !v); setSettingsOpen(false); }}><Brain size={17}/> Memories <span className="nav-count">{memories.length}</span></button><button className={settingsOpen ? "nav-item selected" : "nav-item"} onClick={() => { setSettingsOpen(v => !v); setMemoryOpen(false); }}><Settings2 size={17}/> Companion settings</button></div>
         <div className="sidebar-spacer"/>
-        <div className="sidebar-model"><div className="model-icon"><Zap size={15}/></div><div><b>Peraia AI</b><span>Managed by your Peraia account</span></div><span className="online-dot"/></div>
+        <div className="sidebar-model"><div className="model-icon"><PeraiaMascot className="sidebar-mascot"/></div><div><b>Peraia AI</b><span>Managed by your Peraia account</span></div><span className="online-dot"/></div>
         <div className="account-card"><div className="avatar">{(user.profile.name || user.email).slice(0,1).toUpperCase()}</div><div className="account-copy"><b>{user.profile.name || "Your account"}</b><span>{user.email}</span></div><button className="icon-btn" title="Sign out" onClick={signOut}><LogOut size={16}/></button></div>
       </aside>
       {mobileSidebar && <button className="scrim" aria-label="Close menu" onClick={() => setMobileSidebar(false)}/>}
