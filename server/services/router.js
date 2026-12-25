@@ -31,6 +31,7 @@ function preferenceFor(provider, requestClass) {
   if (Number.isFinite(parsed)) return parsed;
 
   const defaults = {
+    ollama: { casual: 1.3, sensitive: 1.15, complex: 1.05, general: 1.15 },
     openai: { casual: 1.15, sensitive: 1.2, complex: 1.2, general: 1.15 },
     groq: { casual: 1.3, sensitive: 0.9, complex: 0.7, general: 1.0 },
     mistral: { casual: 1.0, sensitive: 1.0, complex: 1.25, general: 1.05 },
@@ -51,6 +52,7 @@ function scoreProvider(name, provider, requestClass, state, configuredOrder) {
   if (!provider || !provider.isConfigured() || state?.cooldownUntil > Date.now()) return -Infinity;
 
   const scores = {
+    ollama: 0.85,
     openai: 0.7,
     groq: 0.5,
     mistral: 0.5,

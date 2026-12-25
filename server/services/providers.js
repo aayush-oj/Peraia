@@ -44,7 +44,7 @@ function markFailure(name, error) {
 }
 
 function providerOrder() {
-  const configured = String(process.env.AI_PROVIDER_ORDER || 'openai,groq,mistral,gemini')
+  const configured = String(process.env.AI_PROVIDER_ORDER || 'ollama,gemini,openai,groq,mistral')
     .split(',')
     .map((value) => value.trim().toLowerCase())
     .filter(Boolean);

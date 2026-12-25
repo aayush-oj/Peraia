@@ -1,9 +1,9 @@
 const router = require('express').Router();
 const { requireAuth } = require('../middleware/auth');
 const config = require('../config');
-const { findUserById } = require('../lib/users');
-const { parseJson } = require('../lib/json');
-const { createConversation, findConversation, recentMessages } = require('../repositories/conversations');
+const { findUserById, toUser } = require('../lib/users');
+const { recentMessages } = require('../repositories/conversations');
+const { ensureLifetimeConversation } = require('../repositories/lifetimeConversation');
 const { saveMessage } = require('../repositories/messages');
 const { searchMemories, remember } = require('../repositories/memory');
 const { createWorkingMemory } = require('../memory/engine');
@@ -179,7 +179,7 @@ router.post('/', async (req, res) => {
     const user = await findUserById(userId);
     if (!user) return res.status(404).json({ error: 'User not found.' });
 
-    const profile = normalizeProfile(req.body?.profile || parseJson(user.profile_json, {}));
+    const profile = normalizeProfile(toUser(user).profile);
     const userPrefs = await getDb().get('SELECT * FROM user_preferences WHERE user_id=?', userId);
     const message = String(req.body?.message || '').trim();
     if (!message) return res.status(400).json({ error: 'A message is required.' });
@@ -195,10 +195,9 @@ router.post('/', async (req, res) => {
       userPrefs.timezone = safeTimeZone;
     }
 
-    let conversationId = Number(req.body?.conversationId);
-    if (!Number.isInteger(conversationId) || !(await findConversation(userId, conversationId))) {
-      conversationId = (await createConversation(userId, message.slice(0, 50))).id;
-    }
+    // One canonical lifetime conversation belongs to each Peraia account.
+    const lifetimeConversation = await ensureLifetimeConversation(userId);
+    const conversationId = Number(lifetimeConversation.id);
 
     const recent = await recentMessages(userId, conversationId, config.maxHistory);
     const emotionAnalysis = analyzeEmotion({ text: message });

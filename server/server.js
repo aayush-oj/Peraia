@@ -15,7 +15,7 @@ const settingsRoutes = require('./routes/settings');
 const privacyRoutes = require('./routes/privacy');
 const agentRoutes = require('./routes/agent');
 const notificationRoutes = require('./routes/notifications');
-const puterChatRoutes = require('./routes/puterChat');
+const chatRoutes = require('./routes/chat');
 const trainingRoutes = require('./routes/training');
 const puterLinkRoutes = require('./routes/puterLink');
 const { runWorker } = require('./notifications/service');
@@ -62,8 +62,7 @@ function createApp() {
   app.use('/conversations', conversationRoutes);
   app.use('/memory', memoryRoutes);
   app.use('/emotion', emotionRoutes);
-  app.use('/chat', (req, res) => res.status(410).json({ error: 'The legacy direct-provider chat endpoint is retired. Use the Peraia web client and Puter-authenticated Gemini endpoint.' }));
-  app.use('/puter-chat', puterChatRoutes);
+  app.use('/chat', chatRoutes);
   app.use('/training', trainingRoutes);
   app.use('/puter-link', puterLinkRoutes);
   app.use('/check-in', checkinRoutes);
@@ -167,7 +166,7 @@ async function start() {
   const server = app.listen(config.port, '0.0.0.0', () => {
     console.log(`✨ Peraia backend running on http://0.0.0.0:${config.port}`);
     console.log(`🗃️ SQLite: ${config.sqlitePath}`);
-    console.log('🤖 Web AI: Puter.js → Google Gemini 3.5 Flash-Lite (no provider fallback)');
+    console.log('🤖 Web AI: Peraia-authenticated server provider gateway (Ollama / configured API providers)');
   });
 
   const shutdown = async () => {

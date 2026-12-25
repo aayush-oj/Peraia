@@ -1,10 +1,54 @@
 const { OpenAICompatibleProvider } = require('./openai-compatible');
 const { GeminiProvider } = require('./gemini');
+const { BaseProvider, ProviderError } = require('./base');
+
+class OllamaProvider extends BaseProvider {
+  constructor(options = {}) {
+    super(options);
+    this.baseUrl = String(options.baseUrl || '').replace(/\\/$/, '');
+    this.apiKey = String(options.apiKey || '');
+  }
+  isConfigured() { return /^https?:\\/\\//i.test(this.baseUrl); }
+  async generate({ systemPrompt, messages = [] }) {
+    if (!this.isConfigured()) throw new ProviderError('Ollama endpoint is not configured', { provider: this.name, code: 'NOT_CONFIGURED' });
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs || 120000);
+    try {
+      const payloadMessages = [
+        ...(systemPrompt ? [{ role: 'system', content: systemPrompt }] : []),
+        ...messages.map(message => ({ role: message.role === 'assistant' ? 'assistant' : message.role === 'system' ? 'system' : 'user', content: String(message.content || '') })),
+      ];
+      const response = await fetch(this.baseUrl + '/api/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...(this.apiKey ? { Authorization: 'Bearer ' + this.apiKey } : {}) },
+        body: JSON.stringify({ model: this.model, messages: payloadMessages, stream: false, options: { temperature: 0.78 } }),
+        signal: controller.signal,
+      });
+      const raw = await response.text();
+      if (!response.ok) throw new ProviderError('Ollama ' + response.status + ': ' + raw.slice(0, 400), {
+        provider: this.name, status: response.status, code: response.status === 429 ? 'RATE_LIMITED' : 'HTTP_ERROR',
+        retryable: [408, 409, 425, 429, 500, 502, 503, 504].includes(response.status),
+      });
+      let data;
+      try { data = JSON.parse(raw); } catch { throw new ProviderError('Ollama returned invalid JSON', { provider: this.name, code: 'INVALID_RESPONSE', retryable: true }); }
+      const content = String(data?.message?.content || '').trim();
+      if (!content) throw new ProviderError('Ollama returned an empty response', { provider: this.name, code: 'EMPTY_RESPONSE', retryable: true });
+      return { content, model: data.model || this.model, usage: data.prompt_eval_count || data.eval_count ? { prompt_tokens: data.prompt_eval_count || null, completion_tokens: data.eval_count || null } : null };
+    } catch (error) {
+      if (error?.name === 'AbortError') throw new ProviderError('Ollama request timed out', { provider: this.name, status: 408, code: 'TIMEOUT', retryable: true });
+      throw error;
+    } finally { clearTimeout(timer); }
+  }
+}
 
 function createProviderRegistry(env = process.env, overrides = {}) {
   const timeoutMs = Number(env.PROVIDER_TIMEOUT_MS || 9000);
 
   return new Map([
+    ['ollama', overrides.ollama || new OllamaProvider({
+      name: 'ollama', baseUrl: env.OLLAMA_BASE_URL, apiKey: env.OLLAMA_API_KEY,
+      model: env.OLLAMA_MODEL || 'llama3.2:3b', timeoutMs: Number(env.OLLAMA_TIMEOUT_MS || 120000),
+    })],
     ['openai', overrides.openai || new OpenAICompatibleProvider({
       name: 'openai',
       apiKey: env.OPENAI_API_KEY,
