@@ -72,6 +72,15 @@ jobs:
             exit 1
           fi
 
+          # The authenticated Puter chat router must exist even before a user links an account.
+          puter_code=$(curl -sS -o /tmp/peraia-puter-route.json -w '%{http_code}' -X POST "$BASE_URL/api/puter-chat/prepare" \
+            -H "Content-Type: application/json" -H "X-Peraia-Client: web" --data '{}')
+          if [ "$puter_code" != "401" ]; then
+            echo "Expected unauthenticated Puter chat route to return 401, got $puter_code"
+            cat /tmp/peraia-puter-route.json || true
+            exit 1
+          fi
+
       - name: Exercise registration, session, workspace, login, and cleanup
         env:
           BASE_URL: https://peraia-mvp.vercel.app
