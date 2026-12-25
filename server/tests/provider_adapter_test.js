@@ -58,6 +58,8 @@ async function testRegistry() {
 }
 
 async function testFailover() {
+  const previousProviderOrder = process.env.AI_PROVIDER_ORDER;
+  process.env.AI_PROVIDER_ORDER = 'groq,mistral,gemini';
   resetProviderState();
 
   const calls = [];
@@ -104,6 +106,8 @@ async function testFailover() {
   assert.deepEqual(calls, ['groq', 'mistral']);
   assert.equal(result.failures.length, 1);
   assert.equal(result.failures[0].code, 'RATE_LIMITED');
+  if (previousProviderOrder === undefined) delete process.env.AI_PROVIDER_ORDER;
+  else process.env.AI_PROVIDER_ORDER = previousProviderOrder;
 }
 
 (async () => {
