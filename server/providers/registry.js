@@ -5,10 +5,10 @@ const { BaseProvider, ProviderError } = require('./base');
 class OllamaProvider extends BaseProvider {
   constructor(options = {}) {
     super(options);
-    this.baseUrl = String(options.baseUrl || '').replace(/\\/$/, '');
+    this.baseUrl = String(options.baseUrl || '').replace(/\/$/, '');
     this.apiKey = String(options.apiKey || '');
   }
-  isConfigured() { return /^https?:\\/\\//i.test(this.baseUrl); }
+  isConfigured() { return /^https?:\/\//i.test(this.baseUrl); }
   async generate({ systemPrompt, messages = [] }) {
     if (!this.isConfigured()) throw new ProviderError('Ollama endpoint is not configured', { provider: this.name, code: 'NOT_CONFIGURED' });
     const controller = new AbortController();

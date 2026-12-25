@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const http = require('node:http');
-const { OllamaProvider } = require('../providers/registry');
+const { createProviderRegistry } = require('../providers/registry');
 
 (async () => {
   const received = [];
@@ -14,7 +14,7 @@ const { OllamaProvider } = require('../providers/registry');
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   try {
     const address = server.address();
-    const provider = new OllamaProvider({ name: 'ollama', baseUrl: `http://127.0.0.1:${address.port}`, model: 'llama3.2:3b', timeoutMs: 2000 });
+    const provider = createProviderRegistry({ OLLAMA_BASE_URL: `http://127.0.0.1:${address.port}`, OLLAMA_MODEL: 'llama3.2:3b', OLLAMA_TIMEOUT_MS: '2000' }).get('ollama');
     assert.equal(provider.isConfigured(), true);
     const result = await provider.generate({ systemPrompt: 'You are Peraia.', messages: [{ role: 'user', content: 'Hello' }] });
     assert.equal(result.content, 'Hello from local Ollama.');
