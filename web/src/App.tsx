@@ -411,16 +411,21 @@ function App() {
     }
   }
 
-  async function connectPuter() {
+  async function connectPuter(switchAccount = false) {
     setPageError("");
     setPuterConnecting(true);
     try {
       const p = window.puter;
       if (!p) throw new Error("Puter.js is still loading. Refresh the page and try again.");
-      // This is an explicit user click, so Puter can safely open its account picker.
-      // On first connection, let Puter provision a temporary identity instead of
-      // forcing a full signup. Existing Puter sessions can still choose an account.
-      await p.auth.signIn({ attempt_temp_user_creation: true, request_auth: true });
+      // Only an explicit account switch should force the account picker.
+      // For first connection, reuse an existing Puter session or let Puter
+      // create a temporary user when there is no session.
+      if (switchAccount) {
+        await p.auth.signIn({ request_auth: true });
+      } else if (!p.auth.isSignedIn()) {
+        await p.auth.signIn({ attempt_temp_user_creation: true });
+      }
+
       const identity = await p.auth.getUser();
       if (!identity?.uuid) throw new Error("Puter did not return a stable account identifier.");
       // Explicit reconnect permits replacing this Peraia account's previous link,
@@ -717,7 +722,7 @@ function App() {
             <div className="settings-card ai-provider-settings">
               <div className="ai-provider-heading"><div><span className="eyebrow dark">AI PROVIDER</span><h3>Google Gemini</h3></div><span className={puterUser ? "provider-status connected" : "provider-status"}>{puterUser ? "Connected" : "Not connected"}</span></div>
               <p>Connect your own Puter account to generate Gemini replies. Peraia does not need a Gemini API key and does not pay for your AI usage. Puter includes a free monthly allowance; additional usage may require a Puter upgrade.</p>
-              {puterUser ? <div className="provider-account-row"><span>Connected account: <b>{puterUser.username || "Puter account"}</b></span><div><button className="inline-link" disabled={puterConnecting} onClick={() => void connectPuter()}>Switch account</button><button className="inline-link" disabled={puterConnecting} onClick={() => void disconnectPuter()}>Disconnect</button></div></div> :
+              {puterUser ? <div className="provider-account-row"><span>Connected account: <b>{puterUser.username || "Puter account"}</b></span><div><button className="inline-link" disabled={puterConnecting} onClick={() => void connectPuter(true)}>Switch account</button><button className="inline-link" disabled={puterConnecting} onClick={() => void disconnectPuter()}>Disconnect</button></div></div> :
                 <button className="primary-btn ai-connect-button" disabled={!puterReady || puterConnecting} onClick={() => void connectPuter()}>{puterConnecting ? "Connecting…" : puterReady ? "Connect Puter account" : "Loading secure AI connection…"} <ArrowUpRight size={16}/></button>}
               {pageError && !puterUser && <div className="error-note ai-provider-error" role="alert">{pageError}</div>}
             </div>
