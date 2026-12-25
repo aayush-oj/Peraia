@@ -1,7 +1,5 @@
 const fs = require('fs');
 const path = require('path');
-const { open } = require('sqlite');
-const sqlite3 = require('sqlite3');
 
 let db;
 
@@ -292,7 +290,117 @@ END;
   if (violations.length) throw new Error('Training dataset contains cross-owner or orphaned references; migration stopped.');
 }
 
-async function connectDb(dbPath) {
+
+const ID_TABLES = new Set([
+  'users','auth_sessions','conversations','messages','memories','memory_events',
+  'emotional_states','risk_events','notification_jobs','checkins','agent_events',
+  'safety_events','provider_events','device_tokens','companion_entities',
+  'companion_relations','companion_events','companion_goals','companion_intentions',
+  'companion_problems','companion_threads','companion_beliefs','companion_routines',
+  'assistant_commitments','training_records','agent_tasks',
+]);
+
+function toPostgresSql(sql) {
+  let value = String(sql);
+  value = value.replace(
+    /json_extract\(\s*([a-z_][a-z0-9_.]*)\s*,\s*'\$\.([a-zA-Z0-9_]+)'\s*\)/gi,
+    "($1::jsonb ->> '$2')",
+  );
+  value = value.replace(/datetime\(\s*'now'\s*\)/gi, "NOW()::text");
+  let output = '';
+  let parameter = 0;
+  let quote = null;
+  for (let i = 0; i < value.length; i += 1) {
+    const char = value[i];
+    if (quote) {
+      output += char;
+      if (char === quote) {
+        if (value[i + 1] === quote) {
+          output += value[i + 1];
+          i += 1;
+        } else {
+          quote = null;
+        }
+      } else if (char === '\\' && quote === "'") {
+        output += value[i + 1] || '';
+        i += 1;
+      }
+      continue;
+    }
+    if (char === "'" || char === '"') {
+      quote = char;
+      output += char;
+    } else if (char === '?') {
+      parameter += 1;
+      output += '$' + parameter;
+    } else {
+      output += char;
+    }
+  }
+  return output;
+}
+
+function createProxyDb() {
+  const endpoint = String(process.env.PERAIA_SQL_PROXY_URL || '').replace(/\/$/, '');
+  const secret = String(process.env.PERAIA_SQL_PROXY_KEY || '');
+  if (!endpoint || secret.length < 32) throw new Error('The private Supabase database bridge is not configured.');
+
+  async function query(sql, params = [], { returningId = false } = {}) {
+    let statement = toPostgresSql(sql).trim().replace(/;+\s*$/, '');
+    const isInsert = /^INSERT\s+INTO\s+([a-z_][a-z0-9_]*)/i.exec(statement);
+    if (returningId && isInsert && ID_TABLES.has(isInsert[1].toLowerCase()) && !/\bRETURNING\b/i.test(statement)) {
+      statement += ' RETURNING id';
+    }
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-peraia-internal-key': secret,
+      },
+      body: JSON.stringify({ query: statement, params }),
+      signal: AbortSignal.timeout(20000),
+    });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok || body.error) {
+      const error = new Error(body.error || ('Supabase database bridge returned HTTP ' + response.status + '.'));
+      error.code = body.code;
+      throw error;
+    }
+    return body;
+  }
+
+  return {
+    async run(sql, ...params) {
+      const trimmed = String(sql).trim();
+      if (/^(BEGIN(?:\s+IMMEDIATE)?|COMMIT|ROLLBACK)\b/i.test(trimmed)) {
+        return { lastID: undefined, changes: 0 };
+      }
+      const result = await query(sql, params, { returningId: true });
+      const id = result.rows?.[0]?.id;
+      return { lastID: id == null ? undefined : Number(id), changes: Number(result.count || 0) };
+    },
+    async get(sql, ...params) {
+      const result = await query(sql, params);
+      return result.rows?.[0];
+    },
+    async all(sql, ...params) {
+      const result = await query(sql, params);
+      return result.rows || [];
+    },
+    async exec(sql) {
+      const trimmed = String(sql).trim();
+      if (/^(BEGIN(?:\s+IMMEDIATE)?|COMMIT|ROLLBACK)\b/i.test(trimmed)) {
+        return { lastID: undefined, changes: 0 };
+      }
+      return query(sql, []);
+    },
+    async close() {},
+  };
+}
+
+async function connectSqliteDb(dbPath) {
+  const { open } = require('sqlite');
+  const sqlite3 = require('sqlite3');
   fs.mkdirSync(path.dirname(dbPath), { recursive: true });
   db = await open({ filename: dbPath, driver: sqlite3.Database });
   await db.exec(fs.readFileSync(schemaPath, 'utf8'));
@@ -310,8 +418,17 @@ async function connectDb(dbPath) {
   return db;
 }
 
+async function connectDb(dbPath) {
+  if (process.env.PERAIA_SQL_PROXY_URL) {
+    db = createProxyDb();
+    await db.get('SELECT 1 AS connected');
+    return db;
+  }
+  return connectSqliteDb(dbPath);
+}
+
 function getDb() {
-  if (!db) throw new Error('SQLite database is not connected');
+  if (!db) throw new Error('Database is not connected');
   return db;
 }
 
