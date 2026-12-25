@@ -183,7 +183,7 @@ router.post('/complete', async (req, res) => {
     const safety = await assessOutput({ userId, conversationId, text: reply, risk: 'low' });
     const finalReply = safety.safe ? reply : safeFallback(profile.name || 'there');
     const requestedModel = String(req.body?.model || MODEL_ID).trim().slice(0, 160);
-    const modelId = /^google\/(?:gemini|gemma)-[a-z0-9.-]+$/i.test(requestedModel)
+    const modelId = /^google\/(?:gemini|gemma)-[a-z0-9.:-]+$/i.test(requestedModel)
       ? requestedModel
       : MODEL_ID;
     const assistant = await saveMessage(userId, conversationId, 'assistant', finalReply, emotion, modelId, {
