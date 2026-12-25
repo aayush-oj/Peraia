@@ -418,7 +418,9 @@ function App() {
       const p = window.puter;
       if (!p) throw new Error("Puter.js is still loading. Refresh the page and try again.");
       // This is an explicit user click, so Puter can safely open its account picker.
-      await p.auth.signIn({ request_auth: true });
+      // On first connection, let Puter provision a temporary identity instead of
+      // forcing a full signup. Existing Puter sessions can still choose an account.
+      await p.auth.signIn({ attempt_temp_user_creation: true, request_auth: true });
       const identity = await p.auth.getUser();
       if (!identity?.uuid) throw new Error("Puter did not return a stable account identifier.");
       // Explicit reconnect permits replacing this Peraia account's previous link,
