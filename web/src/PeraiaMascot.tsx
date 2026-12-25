@@ -1,5 +1,3 @@
-import type { CSSProperties } from "react";
-
 type Props = { className?: string };
 
 export default function PeraiaMascot({ className = "" }: Props) {
