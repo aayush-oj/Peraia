@@ -5,7 +5,7 @@ import {
   Settings2, ShieldCheck, Sparkles, SquarePen, Sun, UserRound, X, Zap,
 } from "lucide-react";
 
-const API = (import.meta.env.VITE_API_BASE_URL || "http://localhost:8091").replace(/\/$/, "");
+const API = (import.meta.env.VITE_API_BASE_URL || (import.meta.env.DEV ? "http://localhost:8091" : "/api")).replace(/\/$/, "");
 const MODEL = "google/gemini-3.5-flash-lite";
 
 type User = { id: string; email: string; profile: Profile; onboarding?: { completed?: boolean } };

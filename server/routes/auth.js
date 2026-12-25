@@ -6,6 +6,11 @@ const { checkAuthRateLimit, clearAuthAttempts } = require('../services/authRateL
 const config = require('../config');
 const { findUserByEmail, toUser } = require('../lib/users');
 
+const COOKIE_SAME_SITE = (() => {
+  const configured = String(process.env.PERAIA_COOKIE_SAME_SITE || 'lax').toLowerCase();
+  return ['lax', 'strict', 'none'].includes(configured) ? configured : 'lax';
+})();
+
 function sendSession(req, res, session, user, status = 200) {
   const response = { expiresAt: session.expiresAt, user: toUser(user) };
   if (req.get('x-peraia-client') === 'web') {
