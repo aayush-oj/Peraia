@@ -738,7 +738,7 @@ function App() {
               </div>
             ) : (
               <>
-            <div className="conversation-meta"><div className="meta-icon"><MessageCircle size={17}/></div><div><b>Lifetime conversation</b><span>One continuous thread · private to your account</span></div><div className="meta-model">PERAIA AI</div></div>
+            <div className="conversation-meta"><div className="meta-icon"><MessageCircle size={17}/></div><div><b>Lifetime conversation</b><span>One continuous thread · private to your account</span></div><div className="meta-model">GOOGLE GEMINI</div></div>
             <div className="messages" ref={scrollRef}>
               {messages.length === 0 && !sending ? <div className="welcome-block"><div className="welcome-symbol"><Sparkles size={24}/></div><span className="eyebrow dark">A FRESH PAGE, SAME COMPANION</span><h1>What’s on your<br/><em>mind today?</em></h1><p>I’ll keep the important context from our conversations, so you don’t have to start from zero each time.</p><div className="starter-prompts"><button onClick={() => setInput("I want to talk through something on my mind.")}>Talk something through <ArrowUpRight size={14}/></button><button onClick={() => setInput("Help me make sense of my week.")}>Reflect on my week <ArrowUpRight size={14}/></button></div></div> : messages.map(message => <article className={message.role === "user" ? "message-row user-row" : "message-row assistant-row"} key={message.id}><div className="message-avatar">{message.role === "user" ? <UserRound size={16}/> : <Sparkles size={16}/>}</div><div className="message-content"><div className="message-name">{message.role === "user" ? "You" : "Peraia"} <time>{timeLabel(message.time)}</time></div><div className={message.role === "user" ? "bubble user-bubble" : "bubble assistant-bubble"}>{message.text}</div></div></article>)}
               {sending && <article className="message-row assistant-row"><div className="message-avatar"><Sparkles size={16}/></div><div className="message-content"><div className="message-name">Peraia <time>thinking with Peraia</time></div><div className="bubble assistant-bubble">{streamingText || <span className="typing"><i/><i/><i/></span>}</div></div></article>}
@@ -749,7 +749,7 @@ function App() {
           
               </>
             )}
-
+          </section>
         )}
       </main>
     </div>
