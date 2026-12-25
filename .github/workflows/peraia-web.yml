@@ -48,16 +48,20 @@ jobs:
         run: |
           set -euo pipefail
           ready=0
-          for attempt in $(seq 1 60); do
+          for attempt in $(seq 1 90); do
             code=$(curl -sS -o /tmp/peraia-health.json -w '%{http_code}' "$BASE_URL/api/health" || true)
-            if [ "$code" = "200" ] && grep -q '"database":"supabase-postgres"' /tmp/peraia-health.json; then
+            actual_sha=""
+            if [ "$code" = "200" ]; then
+              actual_sha=$(jq -r '.buildSha // empty' /tmp/peraia-health.json)
+            fi
+            if [ "$code" = "200" ] && grep -q '"database":"supabase-postgres"' /tmp/peraia-health.json && [ "$actual_sha" = "$GITHUB_SHA" ]; then
               ready=1
               break
             fi
             sleep 5
           done
           if [ "$ready" != "1" ]; then
-            echo "Production API did not become healthy. Last response:"
+            echo "Production API did not reach commit $GITHUB_SHA. Last response:"
             cat /tmp/peraia-health.json || true
             exit 1
           fi
