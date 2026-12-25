@@ -41,10 +41,12 @@ async function testRegistry() {
   });
 
   assert.deepEqual([...registry.keys()], [
-    'openai', 'groq', 'mistral',
+    'ollama', 'openai', 'groq', 'mistral',
     'gemini', 'gemini-secondary', 'gemini-tertiary', 'gemini-quaternary', 'gemini-quinary', 'gemini-senary',
     ...Array.from({ length: 12 }, (_, i) => `gemini-${i + 7}`),
   ]);
+  assert.equal(registry.get('ollama').getInfo().model, 'llama3.2:3b');
+  assert.equal(registry.get('ollama').isConfigured(), false);
   assert.equal(registry.get('openai').getInfo().model, 'openai-test');
   assert.equal(registry.get('groq').getInfo().model, 'groq-test');
   assert.equal(registry.get('gemini').getInfo().model, 'gemini-test');
@@ -110,7 +112,7 @@ async function testFailover() {
   await testFailover();
   console.log('PHASE 6 PROVIDER ADAPTER TEST: PASS');
   console.log('Adapters: OpenAI-compatible + Gemini PASS');
-  console.log('Registry: Groq/Mistral/Gemini PASS');
+  console.log('Registry: Ollama/Groq/Mistral/Gemini PASS');
   console.log('Failover: Groq -> Mistral PASS');
 })().catch((error) => {
   console.error('PHASE 6 PROVIDER ADAPTER TEST: FAIL');
