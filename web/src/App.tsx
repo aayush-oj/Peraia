@@ -6,7 +6,62 @@ import {
 } from "lucide-react";
 
 const API = (import.meta.env.VITE_API_BASE_URL || (import.meta.env.DEV ? "http://localhost:8091" : "/api")).replace(/\/$/, "");
-const MODEL = "google/gemini-3.5-flash-lite";
+const MODEL_LABEL = "Google Gemini";
+const GOOGLE_MODEL_PRIORITY = [
+  "gemini-3.5-flash-lite",
+  "gemini-3.1-flash-lite",
+  "gemini-3.8-flash",
+  "gemini-3.7-flash",
+  "gemini-3.6-flash",
+  "gemini-3.5-flash",
+  "gemini-helium",
+  "gemini-3-flash-preview",
+  "gemini-2.5-flash-lite",
+  "gemini-2.5-flash",
+];
+
+type ResolvedGoogleModel = { puterId: string; storageId: string; name: string };
+
+async function resolveGoogleModel(puter: NonNullable<Window["puter"]>): Promise<ResolvedGoogleModel> {
+  const providers = await puter.ai.listModelProviders();
+  const googleProviders = providers.filter(provider => /^(google|googlesvg)$/i.test(provider));
+  if (!googleProviders.length) {
+    throw new Error("Puter does not currently expose a Google Gemini provider for this account. Reconnect Puter and try again.");
+  }
+
+  const catalogues = await Promise.all(googleProviders.map(provider => puter.ai.listModels(provider)));
+  const models = catalogues.flat();
+  const geminiModels = models.filter(model => {
+    const identifiers = [model.id, model.puterId, ...(model.aliases || [])]
+      .filter(Boolean).map(value => String(value).toLowerCase());
+    const isGemini = identifiers.some(value => value.includes("gemini"));
+    const textInput = model.modalities?.input;
+    return isGemini && (!Array.isArray(textInput) || textInput.includes("text"));
+  });
+
+  const matches = (model: typeof geminiModels[number], slug: string) => {
+    const identifiers = [model.id, model.puterId, ...(model.aliases || [])]
+      .filter(Boolean).map(value => String(value).toLowerCase());
+    return identifiers.some(value =>
+      value === slug || value.endsWith("/" + slug) || value.endsWith(":" + slug)
+    );
+  };
+  const selected = GOOGLE_MODEL_PRIORITY
+    .map(slug => geminiModels.find(model => matches(model, slug)))
+    .find(Boolean) || geminiModels[0];
+
+  if (!selected?.puterId) {
+    throw new Error("Puter did not return a provider-qualified Google Gemini model for this account. Refresh the page or reconnect Puter, then try again.");
+  }
+
+  const id = String(selected.id || selected.puterId);
+  const storageId = id.startsWith("google/") ? id : "google/" + id.replace(/^.*\//, "");
+  return {
+    puterId: selected.puterId,
+    storageId,
+    name: selected.name || id,
+  };
+}
 
 type User = { id: string; email: string; profile: Profile; onboarding?: { completed?: boolean } };
 type Profile = {
@@ -345,10 +400,14 @@ function App() {
           content: String(item.text || item.content || ""),
         })),
       ];
+      let activeModel: ResolvedGoogleModel | null = null;
       const answer = await withPuterRequestGuard(async () => {
+        const selectedModel = await resolveGoogleModel(p);
+        activeModel = selectedModel;
         const stream = await p.ai.chat(promptMessages, false, {
-          model: MODEL,
-          provider: "google",
+          // The catalogue's puterId pins the request to the exact Google-serving
+          // service that advertises this model; no other provider is permitted.
+          model: selectedModel.puterId,
           fallback: false,
           stream: true,
           temperature: 0.78,
@@ -372,7 +431,7 @@ function App() {
           conversationId: prepared.conversation.id,
           userMessageId: prepared.userMessageId,
           reply: answer,
-          model: MODEL,
+          model: activeModel?.storageId || "google/gemini",
         }),
       });
       const userRow: Message = { ...localUser, id: prepared.userMessageId };
@@ -381,7 +440,7 @@ function App() {
         role: "peraia",
         text: completed.assistantMessage.text,
         time: completed.assistantMessage.time,
-        provider: MODEL,
+        provider: activeModel?.storageId || MODEL_LABEL,
       };
       setMessages(current => [...current.filter(m => m.id !== localUser.id), userRow, assistantRow]);
       setMemories((await api<{ memories: Memory[] }>("/memory")).memories || []);
@@ -502,7 +561,7 @@ function App() {
         <div className="brand-mark">P</div><span className="eyebrow dark">ONE MORE CONNECTION</span>
         <h1>Connect your AI access.</h1>
         <p>Peraia uses your own Puter account to access Google Gemini. Puter manages authorization and your individual allowance. Peraia never asks you for an AI API key.</p>
-        <div className="connect-detail"><div className="model-dot"/><div><b>Google Gemini 3.5 Flash-Lite</b><span>Gemini only · no cross-provider fallback</span></div><Check size={17}/></div>
+        <div className="connect-detail"><div className="model-dot"/><div><b>Google Gemini</b><span>Gemini only · no cross-provider fallback</span></div><Check size={17}/></div>
         {pageError && <div className="error-note">{pageError}</div>}
         <button className="primary-btn full" disabled={!puterReady} onClick={connectPuter}>{puterReady ? "Connect / switch Puter account" : "Loading Puter.js…"} <ArrowUpRight size={17}/></button>
         <button className="text-btn" onClick={signOut}>Use a different Peraia account</button>
@@ -517,7 +576,7 @@ function App() {
         <div className="new-chat" aria-label="One continuous conversation"><SquarePen size={16}/> <span>Lifetime conversation</span><span className="new-pill">ONE</span></div>
         <div className="sidebar-section"><span className="section-label">YOUR SPACE</span><button className={memoryOpen ? "nav-item selected" : "nav-item"} onClick={() => { setMemoryOpen(v => !v); setSettingsOpen(false); }}><Brain size={17}/> Memories <span className="nav-count">{memories.length}</span></button><button className={settingsOpen ? "nav-item selected" : "nav-item"} onClick={() => { setSettingsOpen(v => !v); setMemoryOpen(false); }}><Settings2 size={17}/> Companion settings</button></div>
         <div className="sidebar-spacer"/>
-        <div className="sidebar-model"><div className="model-icon"><Zap size={15}/></div><div><b>Gemini 3.5 Flash-Lite</b><span>Google · via Puter</span></div><span className="online-dot"/></div>
+        <div className="sidebar-model"><div className="model-icon"><Zap size={15}/></div><div><b>Google Gemini</b><span>Google · via Puter</span></div><span className="online-dot"/></div>
         <div className="account-card"><div className="avatar">{(user.profile.name || user.email).slice(0,1).toUpperCase()}</div><div className="account-copy"><b>{user.profile.name || "Your account"}</b><span>{user.email}</span></div><button className="icon-btn" title="Sign out" onClick={signOut}><LogOut size={16}/></button></div>
       </aside>
       {mobileSidebar && <button className="scrim" aria-label="Close menu" onClick={() => setMobileSidebar(false)}/>}
