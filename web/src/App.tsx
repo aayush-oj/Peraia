@@ -23,23 +23,44 @@ const GOOGLE_MODEL_PRIORITY = [
 type ResolvedGoogleModel = { puterId: string; storageId: string; name: string };
 
 async function resolveGoogleModels(puter: NonNullable<Window["puter"]>): Promise<ResolvedGoogleModel[]> {
-  const providers = await puter.ai.listModelProviders();
-  const googleProviders = providers.filter(provider => /^(google|googlesvg)$/i.test(provider));
-  if (!googleProviders.length) {
-    throw new Error("Puter does not currently expose a Google Gemini provider for this account. Reconnect Puter and try again.");
+  // Use Puter's documented all-model catalogue. Provider labels differ between
+  // services (for example, the Google service can be exposed as "googlesvg"),
+  // so do not gate discovery on a hard-coded listModelProviders() label.
+  const models = await puter.ai.listModels();
+  if (!Array.isArray(models)) {
+    throw new Error("Puter returned an invalid AI model catalogue. Refresh the page and retry.");
   }
 
-  const catalogues = await Promise.all(googleProviders.map(async provider => {
-    try { return await puter.ai.listModels(provider); }
-    catch { return []; }
-  }));
-  const models = catalogues.flat();
-  const geminiModels = models.filter(model => {
+  const isDirectGoogleGemini = (model: typeof models[number]) => {
     const identifiers = [model.id, model.puterId, ...(model.aliases || [])]
       .filter(Boolean).map(value => String(value).toLowerCase());
-    const isGemini = identifiers.some(value => value.includes("gemini"));
+    const hasGemini = identifiers.some(value => value.includes("gemini"));
+    if (!hasGemini) return false;
+
+    const qualified = String(model.puterId || "");
+    const colon = qualified.indexOf(":");
+    if (colon >= 0) {
+      const service = qualified.slice(0, colon).toLowerCase();
+      const route = qualified.slice(colon + 1).toLowerCase();
+      const routeProvider = route.split("/")[0];
+      // Reject OpenRouter/other aggregators even when they alias a Google model.
+      return /^(?:google|googlesvg|google-ai-studio)$/i.test(service) &&
+        /^(?:google|googlesvg)$/i.test(routeProvider);
+    }
+
+    const provider = String(model.provider || "").toLowerCase();
+    const hasGoogleModelId = identifiers.some(value =>
+      value.startsWith("google/gemini/") ||
+      value.startsWith("google/gemini-") ||
+      value.startsWith("google:gemini/")
+    );
+    return /^(?:google|googlesvg|google-ai-studio)$/i.test(provider) || hasGoogleModelId;
+  };
+
+  const geminiModels = models.filter(model => {
+    if (!model.puterId || !isDirectGoogleGemini(model)) return false;
     const textInput = model.modalities?.input;
-    return isGemini && (!Array.isArray(textInput) || textInput.includes("text"));
+    return !Array.isArray(textInput) || textInput.includes("text");
   });
 
   const matches = (model: typeof geminiModels[number], slug: string) => {
@@ -59,19 +80,26 @@ async function resolveGoogleModels(puter: NonNullable<Window["puter"]>): Promise
   const seen = new Set<string>();
   const resolved: ResolvedGoogleModel[] = [];
   for (const model of ordered) {
-    if (!model.puterId || seen.has(model.puterId)) continue;
-    seen.add(model.puterId);
-    const id = String(model.id || model.puterId);
-    const storageId = id.startsWith("google/") ? id : "google/" + id.replace(/^.*\//, "");
+    const puterId = String(model.puterId || "");
+    if (!puterId || seen.has(puterId)) continue;
+    seen.add(puterId);
+
+    const qualifiedPath = puterId.includes(":") ? puterId.slice(puterId.indexOf(":") + 1) : "";
+    const id = String(model.id || qualifiedPath || puterId);
+    const modelPath = id.includes("/") ? id.slice(id.lastIndexOf("/") + 1) : id;
+    const storageId = id.toLowerCase().startsWith("google/")
+      ? id
+      : "google/" + modelPath;
+
     resolved.push({
-      puterId: model.puterId,
+      puterId,
       storageId,
       name: model.name || id,
     });
   }
 
   if (!resolved.length) {
-    throw new Error("Puter did not return an available Google Gemini chat model for this account. Refresh the page or reconnect Puter, then try again.");
+    throw new Error("Puter's model catalogue did not return a directly served Google Gemini chat model for the connected account. Reconnect the intended Puter account, then retry.");
   }
   return resolved;
 }
