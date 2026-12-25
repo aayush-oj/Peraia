@@ -225,3 +225,5 @@ h1, h2, h3, .auth-brand, .brand-lockup { font-family: "Sora", sans-serif; }
   .mascot-float, .mascot-eyes { animation: none !important; }
   *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; }
 }
+
+.reference-auth-art:after { background: none !important; }
