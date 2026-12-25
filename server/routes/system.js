@@ -9,8 +9,8 @@ router.get('/health', async (req, res) => {
     res.json({
       status: 'ok',
       service: 'peraia-backend',
-      database: 'sqlite',
-      databaseFile: config.sqlitePath,
+      database: process.env.PERAIA_SQL_PROXY_URL ? 'supabase-postgres' : 'sqlite',
+      ...(process.env.PERAIA_SQL_PROXY_URL ? {} : { databaseFile: config.sqlitePath }),
       users: (await db.get('SELECT COUNT(*) c FROM users')).c,
       conversations: (await db.get('SELECT COUNT(*) c FROM conversations')).c,
       providers: Object.fromEntries(Object.entries(defs()).map(([name, provider]) => [name, !!provider.configured])),
