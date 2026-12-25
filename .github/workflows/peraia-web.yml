@@ -4,8 +4,14 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [feature/web-puter-gemini25, feature/single-peraia-account]
+    branches: [feature/web-puter-gemini25, feature/single-peraia-account, feature/reference-auth-chat-design]
   workflow_dispatch:
+    inputs:
+      production_smoke:
+        description: "Run the production account and chat smoke test"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -38,7 +44,7 @@ jobs:
         run: npm --prefix server run check
 
   production-http-smoke:
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/feature/single-peraia-account') || (github.event_name == 'workflow_dispatch' && inputs.production_smoke)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
