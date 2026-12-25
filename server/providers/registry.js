@@ -47,7 +47,7 @@ function createProviderRegistry(env = process.env, overrides = {}) {
   return new Map([
     ['ollama', overrides.ollama || new OllamaProvider({
       name: 'ollama', baseUrl: env.OLLAMA_BASE_URL, apiKey: env.OLLAMA_API_KEY,
-      model: env.OLLAMA_MODEL || 'llama3.2:3b', timeoutMs: Number(env.OLLAMA_TIMEOUT_MS || 120000),
+      model: env.OLLAMA_MODEL || 'llama3.2:3b', timeoutMs: Number(env.OLLAMA_TIMEOUT_MS || 55000),
     })],
     ['openai', overrides.openai || new OpenAICompatibleProvider({
       name: 'openai',

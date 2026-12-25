@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [feature/web-puter-gemini25]
+    branches: [feature/web-puter-gemini25, feature/single-peraia-account]
   workflow_dispatch:
 
 permissions:
@@ -111,6 +111,18 @@ jobs:
 
           request 200 -b "$cookie_file" "$BASE_URL/api/conversations/$conversation_id/messages" \
             -H "Origin: $BASE_URL" -H "X-Peraia-Client: web" >/dev/null
+
+          chat_response=$(request 200 -b "$cookie_file" -X POST "$BASE_URL/api/chat" \
+            -H "Origin: $BASE_URL" -H "Content-Type: application/json" -H "X-Peraia-Client: web" \
+            --data "$(jq -nc --arg message "Peraia single-account production chat smoke" --arg id "ci-chat-${GITHUB_RUN_ID}" '{message:$message,clientMessageId:$id,clientTimeZone:"Asia/Kathmandu",clientNow:(now|todate)}')")
+          chat_user_id=$(printf '%s' "$chat_response" | jq -r '.userMessageId // empty')
+          chat_assistant_id=$(printf '%s' "$chat_response" | jq -r '.assistantMessageId // empty')
+          test -n "$chat_user_id"
+          test -n "$chat_assistant_id"
+          stored_messages=$(request 200 -b "$cookie_file" "$BASE_URL/api/conversations/$conversation_id/messages" \
+            -H "Origin: $BASE_URL" -H "X-Peraia-Client: web")
+          printf '%s' "$stored_messages" | jq -e --arg id "$chat_user_id" '.messages[] | select(.id == $id)' >/dev/null
+          printf '%s' "$stored_messages" | jq -e --arg id "$chat_assistant_id" '.messages[] | select(.id == $id)' >/dev/null
           request 200 -b "$cookie_file" "$BASE_URL/api/memory" \
             -H "Origin: $BASE_URL" -H "X-Peraia-Client: web" >/dev/null
           request 200 -b "$cookie_file" "$BASE_URL/api/training/consent" \

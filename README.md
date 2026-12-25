@@ -48,7 +48,7 @@ Set these environment variables on the API server:
 ```env
 OLLAMA_BASE_URL=http://127.0.0.1:11434
 OLLAMA_MODEL=llama3.2:3b
-OLLAMA_TIMEOUT_MS=120000
+OLLAMA_TIMEOUT_MS=55000
 ```
 
 The example address is for local development only. On Vercel, localhost points to the serverless function container, not your personal computer. For production, use a secured private network or authenticated gateway to reach a separately hosted Ollama instance. Never expose an unauthenticated Ollama port publicly.
