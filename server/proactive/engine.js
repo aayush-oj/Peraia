@@ -17,11 +17,13 @@ async function evaluateUser(userId) {
   const userPrefs=await db.get('SELECT proactive_check_ins,notifications,quiet_hours,timezone,quiet_mode,meeting_mode,sleep_mode,study_mode FROM user_preferences WHERE user_id=?',userId).catch(()=>null);
   if (!prefs || !prefs.enabled || userPrefs?.proactive_check_ins===0 || userPrefs?.notifications===0) return {shouldAct:false,reason:'disabled'};
   const timeZone=userPrefs?.timezone || 'UTC';
-  if (userPrefs?.quiet_mode || inQuietHours(new Date(),prefs.quiet_start || '22:00',prefs.quiet_end || '07:00',timeZone)) return {shouldAct:false,reason:'quiet_hours'};
+  if (userPrefs?.quiet_mode || userPrefs?.sleep_mode || userPrefs?.meeting_mode || userPrefs?.study_mode) return {shouldAct:false,reason:'user_mode'};
+  if (inQuietHours(new Date(),prefs.quiet_start || '22:00',prefs.quiet_end || '07:00',timeZone)) return {shouldAct:false,reason:'quiet_hours'};
   const local=localParts(new Date(),timeZone);
   const dayKey=`${local.year}-${String(local.month).padStart(2,'0')}-${String(local.day).padStart(2,'0')}`;
   const day=await db.get(`SELECT COUNT(*) c FROM notification_jobs WHERE user_id=? AND status IN ('scheduled','sent','processing') AND substr(created_at,1,10)=?`,userId,dayKey);
-  if(Number(day?.c||0)>=Number(prefs.maximum_daily||2)) return {shouldAct:false,reason:'daily_limit'};
+  const dailyLimit = Math.min(2, Math.max(0, Number(prefs.maximum_daily ?? 2)));
+  if(Number(day?.c||0)>=dailyLimit) return {shouldAct:false,reason:'daily_limit'};
   const recent=await db.get(`SELECT created_at FROM notification_jobs WHERE user_id=? AND status='sent' ORDER BY id DESC LIMIT 1`,userId);
   if(recent && Date.now()-new Date(recent.created_at).getTime()<6*60*60*1000) return {shouldAct:false,reason:'cooldown'};
 

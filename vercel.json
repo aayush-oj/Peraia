@@ -1,0 +1,11 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "installCommand": "npm ci --prefix server --omit=dev --ignore-scripts && npm install --prefix web --include=dev --ignore-scripts",
+  "buildCommand": "npm run build --prefix web",
+  "outputDirectory": "web/dist",
+  "functions": {
+    "api/[...route].js": {
+      "maxDuration": 60
+    }
+  }
+}

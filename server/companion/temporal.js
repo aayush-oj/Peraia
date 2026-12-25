@@ -10,7 +10,7 @@ function localParts(instant = new Date(), timeZone = 'UTC') {
   return Object.fromEntries(
     new Intl.DateTimeFormat('en-US', {
       timeZone: tz, year:'numeric', month:'2-digit', day:'2-digit',
-      hour:'2-digit', minute:'2-digit', second:'2-digit', hour12:false,
+      hour:'2-digit', minute:'2-digit', second:'2-digit', hourCycle:'h23',
     }).formatToParts(instant).filter(p => p.type !== 'literal').map(p => [p.type, Number(p.value)]),
   );
 }
@@ -31,6 +31,19 @@ function startOfLocalDay(instant, timeZone) {
   return fromWallClock({ year:p.year, month:p.month, day:p.day, hour:0, minute:0, second:0 }, timeZone);
 }
 
+function addLocalDays(instant, days, timeZone) {
+  const p = localParts(instant, timeZone);
+  const target = new Date(Date.UTC(p.year, p.month - 1, p.day + Number(days)));
+  return fromWallClock({
+    year: target.getUTCFullYear(),
+    month: target.getUTCMonth() + 1,
+    day: target.getUTCDate(),
+    hour: 0,
+    minute: 0,
+    second: 0,
+  }, timeZone);
+}
+
 function weekdayIndex(year, month, day) {
   return new Date(Date.UTC(year, month - 1, day)).getUTCDay();
 }
@@ -41,13 +54,13 @@ function resolveTemporal(text, reference = new Date(), timeZone = 'UTC') {
   const base = startOfLocalDay(reference, timeZone);
   if (/\bright now\b|\bcurrently\b/.test(v)) return { kind:'instant', expression:'now', start:reference.toISOString(), end:null, confidence:0.98 };
   if (/\btoday\b/.test(v)) {
-    const start = base; return { kind:'date', expression:'today', start:start.toISOString(), end:new Date(start.getTime()+DAY).toISOString(), confidence:0.99 };
+    const start = base; return { kind:'date', expression:'today', start:start.toISOString(), end:addLocalDays(start,1,timeZone).toISOString(), confidence:0.99 };
   }
   if (/\btomorrow\b/.test(v)) {
-    const start = new Date(base.getTime()+DAY); return { kind:'date', expression:'tomorrow', start:start.toISOString(), end:new Date(start.getTime()+DAY).toISOString(), confidence:0.99 };
+    const start = addLocalDays(base,1,timeZone); return { kind:'date', expression:'tomorrow', start:start.toISOString(), end:addLocalDays(start,1,timeZone).toISOString(), confidence:0.99 };
   }
   if (/\byesterday\b/.test(v)) {
-    const start = new Date(base.getTime()-DAY); return { kind:'date', expression:'yesterday', start:start.toISOString(), end:new Date(start.getTime()+DAY).toISOString(), confidence:0.99 };
+    const start = addLocalDays(base,-1,timeZone); return { kind:'date', expression:'yesterday', start:start.toISOString(), end:base.toISOString(), confidence:0.99 };
   }
   const weekday = v.match(/\b(?:next\s+)?(sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/);
   if (weekday) {
@@ -56,13 +69,13 @@ function resolveTemporal(text, reference = new Date(), timeZone = 'UTC') {
     const current = weekdayIndex(ref.year, ref.month, ref.day);
     let delta = (target - current + 7) % 7;
     if (/\bnext\b/.test(weekday[0])) delta = delta === 0 ? 7 : delta + 7;
-    const start = new Date(base.getTime()+delta*DAY);
-    return { kind:'date', expression:weekday[0], start:start.toISOString(), end:new Date(start.getTime()+DAY).toISOString(), confidence:0.97 };
+    const start = addLocalDays(base,delta,timeZone);
+    return { kind:'date', expression:weekday[0], start:start.toISOString(), end:addLocalDays(start,1,timeZone).toISOString(), confidence:0.97 };
   }
   if (/\bnext\s+week\b/.test(v)) {
     const delta = (7 - weekdayIndex(ref.year, ref.month, ref.day)) % 7;
-    const start = new Date(base.getTime() + (delta || 7) * DAY);
-    return { kind:'range', expression:'next week', start:start.toISOString(), end:new Date(start.getTime()+7*DAY).toISOString(), confidence:0.9 };
+    const start = addLocalDays(base,delta || 7,timeZone);
+    return { kind:'range', expression:'next week', start:start.toISOString(), end:addLocalDays(start,7,timeZone).toISOString(), confidence:0.9 };
   }
   if (/\bnext\s+month\b/.test(v)) {
     const start = fromWallClock({year:ref.year, month:ref.month+1 > 12 ? 1 : ref.month+1, day:1, hour:0, minute:0, second:0}, timeZone);
@@ -81,7 +94,7 @@ function resolveTemporal(text, reference = new Date(), timeZone = 'UTC') {
   const explicit = v.match(/\b(20\d{2})[-/](\d{1,2})[-/](\d{1,2})\b/);
   if (explicit) {
     const start = fromWallClock({year:Number(explicit[1]),month:Number(explicit[2]),day:Number(explicit[3]),hour:0,minute:0,second:0},timeZone);
-    return { kind:'date', expression:explicit[0], start:start.toISOString(), end:new Date(start.getTime()+DAY).toISOString(), confidence:1 };
+    return { kind:'date', expression:explicit[0], start:start.toISOString(), end:addLocalDays(start,1,timeZone).toISOString(), confidence:1 };
   }
   return null;
 }

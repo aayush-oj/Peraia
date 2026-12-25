@@ -8,7 +8,6 @@ const profileRoutes = require('./routes/profile');
 const conversationRoutes = require('./routes/conversations');
 const memoryRoutes = require('./routes/memory');
 const emotionRoutes = require('./routes/emotion');
-const chatRoutes = require('./routes/chat');
 const checkinRoutes = require('./routes/checkins');
 const systemRoutes = require('./routes/system');
 const relationshipRoutes = require('./routes/relationship');
@@ -16,6 +15,9 @@ const settingsRoutes = require('./routes/settings');
 const privacyRoutes = require('./routes/privacy');
 const agentRoutes = require('./routes/agent');
 const notificationRoutes = require('./routes/notifications');
+const puterChatRoutes = require('./routes/puterChat');
+const trainingRoutes = require('./routes/training');
+const puterLinkRoutes = require('./routes/puterLink');
 const { runWorker } = require('./notifications/service');
 const { evaluateUser } = require('./proactive/engine');
 const { scheduleNotification } = require('./notifications/service');
@@ -25,7 +27,26 @@ const { updateConversationTimestamp } = require('./repositories/conversations');
 function createApp() {
   const app = express();
   app.disable('x-powered-by');
-  app.use(cors({ origin: true }));
+  const allowedOrigins = String(process.env.WEB_ORIGINS || 'http://localhost:5173,http://127.0.0.1:5173')
+    .split(',').map(value => value.trim()).filter(Boolean);
+  app.use(cors({
+    origin(origin, callback) {
+      if (!origin || process.env.NODE_ENV !== 'production' || allowedOrigins.includes(origin)) return callback(null, true);
+      return callback(new Error('Origin is not allowed by the Peraia API.'));
+    },
+    credentials: true,
+  }));
+  app.use((req, res, next) => {
+    const unsafeMethod = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method);
+    const usesCookieSession = String(req.headers.cookie || '').includes('peraia_session=');
+    if (unsafeMethod && usesCookieSession) {
+      const origin = req.get('origin');
+      if (!origin || !allowedOrigins.includes(origin)) {
+        return res.status(403).json({ error: 'Origin validation failed for this session.' });
+      }
+    }
+    return next();
+  });
   app.use((req, res, next) => {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -41,7 +62,10 @@ function createApp() {
   app.use('/conversations', conversationRoutes);
   app.use('/memory', memoryRoutes);
   app.use('/emotion', emotionRoutes);
-  app.use('/chat', chatRoutes);
+  app.use('/chat', (req, res) => res.status(410).json({ error: 'The legacy direct-provider chat endpoint is retired. Use the Peraia web client and Puter-authenticated Gemini endpoint.' }));
+  app.use('/puter-chat', puterChatRoutes);
+  app.use('/training', trainingRoutes);
+  app.use('/puter-link', puterLinkRoutes);
   app.use('/check-in', checkinRoutes);
   app.use('/relationship', relationshipRoutes);
   app.use('/settings', settingsRoutes);
@@ -91,11 +115,59 @@ async function start() {
     const errors = (result.data || []).filter((ticket) => ticket.status === 'error');
     if (errors.length) throw new Error(`Expo push rejected notification: ${errors.map((ticket) => ticket.message || ticket.details?.error || 'unknown error').join('; ')}`);
   }, once:false });
-  const proactiveTimer = setInterval(async()=>{ try { const users=await getDb().all('SELECT id FROM users LIMIT 500'); for(const u of users){ const d=await evaluateUser(u.id); if(d.shouldAct) await scheduleNotification({userId:u.id,type:'proactive-checkin',payload:{message:d.message,reason:d.reason,eventId:d.eventId||null,conversationId:d.conversationId||null}}); } } catch {} }, 15*60*1000);
+  let proactiveSweepRunning = false;
+  const runProactiveSweep = async () => {
+    if (proactiveSweepRunning) return;
+    proactiveSweepRunning = true;
+    let scanned = 0;
+    try {
+      const batchSize = Math.max(1, Math.min(500, Number(process.env.PROACTIVE_BATCH_SIZE || 200)));
+      let cursor = 0;
+      while (true) {
+        const users = await getDb().all(
+          'SELECT id FROM users WHERE id>? ORDER BY id ASC LIMIT ?',
+          cursor,
+          batchSize,
+        );
+        if (!users.length) break;
+        for (const user of users) {
+          cursor = Number(user.id);
+          try {
+            const decision = await evaluateUser(user.id);
+            if (decision.shouldAct) {
+              await scheduleNotification({
+                userId: user.id,
+                type: 'proactive-checkin',
+                payload: {
+                  message: decision.message,
+                  reason: decision.reason,
+                  eventId: decision.eventId || null,
+                  conversationId: decision.conversationId || null,
+                },
+              });
+            }
+          } catch (error) {
+            console.warn(`[proactive] User ${user.id} was skipped:`, error.message);
+          }
+        }
+        scanned += users.length;
+      }
+      console.info(`[proactive] Sweep complete; scanned ${scanned} users.`);
+    } catch (error) {
+      console.error('[proactive] Sweep failed:', error.message);
+    } finally {
+      proactiveSweepRunning = false;
+    }
+  };
+  const proactiveTimer = setInterval(
+    () => { void runProactiveSweep(); },
+    Math.max(60_000, Number(process.env.PROACTIVE_SWEEP_INTERVAL_MS || 15 * 60 * 1000)),
+  );
+  void runProactiveSweep();
   const server = app.listen(config.port, '0.0.0.0', () => {
     console.log(`✨ Peraia backend running on http://0.0.0.0:${config.port}`);
     console.log(`🗃️ SQLite: ${config.sqlitePath}`);
-    console.log(`🔁 Provider failover: ${config.providerOrder.join(',')}`);
+    console.log('🤖 Web AI: Puter.js → Google Gemini 3.5 Flash-Lite (no provider fallback)');
   });
 
   const shutdown = async () => {

@@ -11,9 +11,15 @@ const sqlitePath = configuredSqlitePath
     : path.resolve(__dirname, '..', '..', configuredSqlitePath)
   : path.join(__dirname, '..', 'data', 'peraia.sqlite');
 
+const isProduction = process.env.NODE_ENV === 'production';
+const authSecret = String(process.env.AUTH_SECRET || '');
+if (isProduction && authSecret.length < 32) {
+  throw new Error('AUTH_SECRET must be set to at least 32 random characters in production.');
+}
+
 module.exports = {
   port: Number(process.env.PORT || 8091),
-  authSecret: process.env.AUTH_SECRET || 'change-this-development-secret',
+  authSecret: authSecret || 'change-this-development-secret',
   maxHistory: Number(process.env.MAX_HISTORY_MESSAGES || 24),
   sqlitePath,
   providerOrder: String(process.env.AI_PROVIDER_ORDER || 'openai,groq,mistral,gemini')

@@ -1,0 +1,130 @@
+name: Peraia web-first checks
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [feature/web-puter-gemini25]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  web-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install web dependencies
+        run: npm install --prefix web
+      - name: Typecheck and build web app
+        run: npm run build:web
+
+  backend-regressions:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - name: Install backend dependencies
+        run: npm ci --prefix server
+      - name: Run backend and data-isolation tests
+        run: npm --prefix server run check
+
+  production-http-smoke:
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Wait for the production API deployment
+        env:
+          BASE_URL: https://peraia-mvp.vercel.app
+        run: |
+          set -euo pipefail
+          ready=0
+          for attempt in $(seq 1 90); do
+            code=$(curl -sS -o /tmp/peraia-health.json -w '%{http_code}' "$BASE_URL/api/health" || true)
+            actual_sha=""
+            if [ "$code" = "200" ]; then
+              actual_sha=$(jq -r '.buildSha // empty' /tmp/peraia-health.json)
+            fi
+            if [ "$code" = "200" ] && grep -q '"database":"supabase-postgres"' /tmp/peraia-health.json && [ "$actual_sha" = "$GITHUB_SHA" ]; then
+              ready=1
+              break
+            fi
+            sleep 5
+          done
+          if [ "$ready" != "1" ]; then
+            echo "Production API did not reach commit $GITHUB_SHA. Last response:"
+            cat /tmp/peraia-health.json || true
+            exit 1
+          fi
+
+      - name: Exercise registration, session, workspace, login, and cleanup
+        env:
+          BASE_URL: https://peraia-mvp.vercel.app
+          EMAIL: peraia-ci-${{ github.run_id }}-${{ github.run_attempt }}@example.test
+          PASSWORD: Peraia-CI-Smoke-${{ github.run_id }}-Secure
+        run: |
+          set -euo pipefail
+          cookie_file=$(mktemp)
+          body_file=$(mktemp)
+          cleanup() {
+            if [ -s "$cookie_file" ]; then
+              curl -sS -o /dev/null -b "$cookie_file" -X DELETE "$BASE_URL/api/privacy/account" \
+                -H "Origin: $BASE_URL" -H "X-Peraia-Client: web" || true
+            fi
+            rm -f "$cookie_file" "$body_file"
+          }
+          trap cleanup EXIT
+
+          request() {
+            local expected="$1"
+            shift
+            local code
+            code=$(curl -sS -o "$body_file" -w '%{http_code}' "$@")
+            if [ "$code" != "$expected" ]; then
+              echo "Expected HTTP $expected, received $code for $*"
+              cat "$body_file"
+              exit 1
+            fi
+            cat "$body_file"
+          }
+
+          request 201 -c "$cookie_file" -X POST "$BASE_URL/api/auth/register" \
+            -H "Origin: $BASE_URL" -H "Content-Type: application/json" -H "X-Peraia-Client: web" \
+            --data "$(jq -nc --arg email "$EMAIL" --arg password "$PASSWORD" '{email:$email,password:$password}')"
+
+          request 200 -b "$cookie_file" "$BASE_URL/api/me" \
+            -H "Origin: $BASE_URL" -H "X-Peraia-Client: web" >/dev/null
+
+          conversations=$(request 200 -b "$cookie_file" "$BASE_URL/api/conversations" \
+            -H "Origin: $BASE_URL" -H "X-Peraia-Client: web")
+          conversation_id=$(printf '%s' "$conversations" | jq -r '.conversations[0].id // empty')
+          test -n "$conversation_id"
+
+          request 200 -b "$cookie_file" "$BASE_URL/api/conversations/$conversation_id/messages" \
+            -H "Origin: $BASE_URL" -H "X-Peraia-Client: web" >/dev/null
+          request 200 -b "$cookie_file" "$BASE_URL/api/memory" \
+            -H "Origin: $BASE_URL" -H "X-Peraia-Client: web" >/dev/null
+          request 200 -b "$cookie_file" "$BASE_URL/api/training/consent" \
+            -H "Origin: $BASE_URL" -H "X-Peraia-Client: web" >/dev/null
+          request 200 -b "$cookie_file" "$BASE_URL/api/settings" \
+            -H "Origin: $BASE_URL" -H "X-Peraia-Client: web" >/dev/null
+
+          request 200 -b "$cookie_file" -c "$cookie_file" -X POST "$BASE_URL/api/auth/logout" \
+            -H "Origin: $BASE_URL" -H "X-Peraia-Client: web" >/dev/null
+          request 200 -c "$cookie_file" -X POST "$BASE_URL/api/auth/login" \
+            -H "Origin: $BASE_URL" -H "Content-Type: application/json" -H "X-Peraia-Client: web" \
+            --data "$(jq -nc --arg email "$EMAIL" --arg password "$PASSWORD" '{email:$email,password:$password}')" >/dev/null
+
+          request 200 -b "$cookie_file" -X DELETE "$BASE_URL/api/privacy/account" \
+            -H "Origin: $BASE_URL" -H "X-Peraia-Client: web" >/dev/null
+          : > "$cookie_file"
+          echo "PRODUCTION REGISTRATION + LOGIN + WORKSPACE FLOW: PASS"

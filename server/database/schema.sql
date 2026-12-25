@@ -491,3 +491,117 @@ CREATE INDEX IF NOT EXISTS idx_companion_threads_user_status ON companion_thread
 CREATE INDEX IF NOT EXISTS idx_companion_beliefs_user_active ON companion_beliefs(user_id,is_active,updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_companion_routines_user_status ON companion_routines(user_id,status,updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_assistant_commitments_user_status ON assistant_commitments(user_id,status,trigger_at);
+
+
+-- Hash-only association prevents one Puter identity from being shared across Peraia accounts.
+CREATE TABLE IF NOT EXISTS puter_user_links (
+  user_id INTEGER PRIMARY KEY,
+  puter_user_hash TEXT NOT NULL UNIQUE,
+  display_name TEXT,
+  linked_at TEXT NOT NULL,
+  FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+
+-- Canonical conversation mapping and training candidates are constrained to owner-scoped rows.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_conversations_user_id_pair ON conversations(user_id,id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_user_conversation_id_pair ON messages(user_id,conversation_id,id);
+
+CREATE TABLE IF NOT EXISTS user_lifetime_conversations (
+  user_id INTEGER PRIMARY KEY,
+  conversation_id INTEGER NOT NULL UNIQUE,
+  created_at TEXT NOT NULL,
+  FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE,
+  FOREIGN KEY(user_id,conversation_id) REFERENCES conversations(user_id,id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS training_records (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL,
+  conversation_id INTEGER NOT NULL,
+  user_message_id INTEGER NOT NULL,
+  assistant_message_id INTEGER NOT NULL UNIQUE,
+  user_text TEXT NOT NULL,
+  assistant_text TEXT NOT NULL,
+  model TEXT NOT NULL,
+  prompt_version TEXT NOT NULL,
+  consent_version TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  FOREIGN KEY(user_id,conversation_id) REFERENCES conversations(user_id,id) ON DELETE CASCADE,
+  FOREIGN KEY(user_id,conversation_id,user_message_id) REFERENCES messages(user_id,conversation_id,id) ON DELETE CASCADE,
+  FOREIGN KEY(user_id,conversation_id,assistant_message_id) REFERENCES messages(user_id,conversation_id,id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_training_records_user_created ON training_records(user_id,created_at);
+
+
+
+-- Defense in depth: each conversation-linked row must belong to the same user.
+CREATE TRIGGER IF NOT EXISTS trg_messages_owner_insert
+BEFORE INSERT ON messages
+FOR EACH ROW
+WHEN NOT EXISTS (SELECT 1 FROM conversations WHERE id=NEW.conversation_id AND user_id=NEW.user_id)
+BEGIN
+  SELECT RAISE(ABORT, 'message user must own conversation');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_messages_owner_update
+BEFORE UPDATE OF user_id,conversation_id ON messages
+FOR EACH ROW
+WHEN NOT EXISTS (SELECT 1 FROM conversations WHERE id=NEW.conversation_id AND user_id=NEW.user_id)
+BEGIN
+  SELECT RAISE(ABORT, 'message user must own conversation');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_risk_events_owner_insert
+BEFORE INSERT ON risk_events
+FOR EACH ROW
+WHEN NEW.conversation_id IS NOT NULL
+ AND NOT EXISTS (SELECT 1 FROM conversations WHERE id=NEW.conversation_id AND user_id=NEW.user_id)
+BEGIN
+  SELECT RAISE(ABORT, 'risk event user must own conversation');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_risk_events_owner_update
+BEFORE UPDATE OF user_id,conversation_id ON risk_events
+FOR EACH ROW
+WHEN NEW.conversation_id IS NOT NULL
+ AND NOT EXISTS (SELECT 1 FROM conversations WHERE id=NEW.conversation_id AND user_id=NEW.user_id)
+BEGIN
+  SELECT RAISE(ABORT, 'risk event user must own conversation');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_agent_events_owner_insert
+BEFORE INSERT ON agent_events
+FOR EACH ROW
+WHEN NEW.conversation_id IS NOT NULL
+ AND NOT EXISTS (SELECT 1 FROM conversations WHERE id=NEW.conversation_id AND user_id=NEW.user_id)
+BEGIN
+  SELECT RAISE(ABORT, 'agent event user must own conversation');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_agent_events_owner_update
+BEFORE UPDATE OF user_id,conversation_id ON agent_events
+FOR EACH ROW
+WHEN NEW.conversation_id IS NOT NULL
+ AND NOT EXISTS (SELECT 1 FROM conversations WHERE id=NEW.conversation_id AND user_id=NEW.user_id)
+BEGIN
+  SELECT RAISE(ABORT, 'agent event user must own conversation');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_safety_events_owner_insert
+BEFORE INSERT ON safety_events
+FOR EACH ROW
+WHEN NEW.conversation_id IS NOT NULL
+ AND NOT EXISTS (SELECT 1 FROM conversations WHERE id=NEW.conversation_id AND user_id=NEW.user_id)
+BEGIN
+  SELECT RAISE(ABORT, 'safety event user must own conversation');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_safety_events_owner_update
+BEFORE UPDATE OF user_id,conversation_id ON safety_events
+FOR EACH ROW
+WHEN NEW.conversation_id IS NOT NULL
+ AND NOT EXISTS (SELECT 1 FROM conversations WHERE id=NEW.conversation_id AND user_id=NEW.user_id)
+BEGIN
+  SELECT RAISE(ABORT, 'safety event user must own conversation');
+END;

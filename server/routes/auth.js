@@ -6,6 +6,28 @@ const { checkAuthRateLimit, clearAuthAttempts } = require('../services/authRateL
 const config = require('../config');
 const { findUserByEmail, toUser } = require('../lib/users');
 
+const COOKIE_SAME_SITE = (() => {
+  const configured = String(process.env.PERAIA_COOKIE_SAME_SITE || 'lax').toLowerCase();
+  return ['lax', 'strict', 'none'].includes(configured) ? configured : 'lax';
+})();
+
+function sendSession(req, res, session, user, status = 200) {
+  const response = { expiresAt: session.expiresAt, user: toUser(user) };
+  if (req.get('x-peraia-client') === 'web') {
+    const production = process.env.NODE_ENV === 'production';
+    res.cookie('peraia_session', session.token, {
+      httpOnly: true,
+      secure: production,
+      sameSite: COOKIE_SAME_SITE,
+      path: '/',
+      maxAge: 30 * 24 * 60 * 60 * 1000,
+    });
+  } else {
+    response.token = session.token;
+  }
+  return res.status(status).json(response);
+}
+
 const normalizeEmail = (value) => String(value || '').trim().toLowerCase();
 const validPassword = (value) => String(value || '').length >= 8 && String(value || '').length <= 128;
 
@@ -52,7 +74,7 @@ router.post('/register', async (req, res) => {
       result.lastID, session.tokenId, now, session.expiresAt, now, req.ip || null, String(req.get('user-agent') || '').slice(0, 500),
     );
     clearAuthAttempts(req, email);
-    res.status(201).json({ token: session.token, expiresAt: session.expiresAt, user: toUser(user) });
+    return sendSession(req, res, session, user, 201);
   } catch (error) {
     console.error('Register error:', error);
     res.status(500).json({ error: 'Unable to create the account.' });
@@ -76,7 +98,7 @@ router.post('/login', async (req, res) => {
       user.id, session.tokenId, now, session.expiresAt, now, req.ip || null, String(req.get('user-agent') || '').slice(0, 500),
     );
     clearAuthAttempts(req, email);
-    res.json({ token: session.token, expiresAt: session.expiresAt, user: toUser(user) });
+    return sendSession(req, res, session, user);
   } catch (error) {
     console.error('Login error:', error);
     res.status(500).json({ error: 'Unable to sign in.' });
@@ -85,11 +107,13 @@ router.post('/login', async (req, res) => {
 
 router.post('/logout', requireAuth, async (req, res) => {
   await getDb().run('UPDATE auth_sessions SET revoked_at=? WHERE id=?', new Date().toISOString(), req.sessionId);
+  res.clearCookie('peraia_session', { path: '/', httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: COOKIE_SAME_SITE });
   res.json({ ok: true });
 });
 
 router.post('/logout-all', requireAuth, async (req, res) => {
   await getDb().run('UPDATE auth_sessions SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL', new Date().toISOString(), Number(req.auth.sub));
+  res.clearCookie('peraia_session', { path: '/', httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: COOKIE_SAME_SITE });
   res.json({ ok: true });
 });
 
