@@ -22,14 +22,17 @@ const GOOGLE_MODEL_PRIORITY = [
 
 type ResolvedGoogleModel = { puterId: string; storageId: string; name: string };
 
-async function resolveGoogleModel(puter: NonNullable<Window["puter"]>): Promise<ResolvedGoogleModel> {
+async function resolveGoogleModels(puter: NonNullable<Window["puter"]>): Promise<ResolvedGoogleModel[]> {
   const providers = await puter.ai.listModelProviders();
   const googleProviders = providers.filter(provider => /^(google|googlesvg)$/i.test(provider));
   if (!googleProviders.length) {
     throw new Error("Puter does not currently expose a Google Gemini provider for this account. Reconnect Puter and try again.");
   }
 
-  const catalogues = await Promise.all(googleProviders.map(provider => puter.ai.listModels(provider)));
+  const catalogues = await Promise.all(googleProviders.map(async provider => {
+    try { return await puter.ai.listModels(provider); }
+    catch { return []; }
+  }));
   const models = catalogues.flat();
   const geminiModels = models.filter(model => {
     const identifiers = [model.id, model.puterId, ...(model.aliases || [])]
@@ -46,21 +49,31 @@ async function resolveGoogleModel(puter: NonNullable<Window["puter"]>): Promise<
       value === slug || value.endsWith("/" + slug) || value.endsWith(":" + slug)
     );
   };
-  const selected = GOOGLE_MODEL_PRIORITY
-    .map(slug => geminiModels.find(model => matches(model, slug)))
-    .find(Boolean) || geminiModels[0];
+  const ordered = [
+    ...GOOGLE_MODEL_PRIORITY
+      .map(slug => geminiModels.find(model => matches(model, slug)))
+      .filter((model): model is typeof geminiModels[number] => Boolean(model)),
+    ...geminiModels,
+  ];
 
-  if (!selected?.puterId) {
-    throw new Error("Puter did not return a provider-qualified Google Gemini model for this account. Refresh the page or reconnect Puter, then try again.");
+  const seen = new Set<string>();
+  const resolved: ResolvedGoogleModel[] = [];
+  for (const model of ordered) {
+    if (!model.puterId || seen.has(model.puterId)) continue;
+    seen.add(model.puterId);
+    const id = String(model.id || model.puterId);
+    const storageId = id.startsWith("google/") ? id : "google/" + id.replace(/^.*\//, "");
+    resolved.push({
+      puterId: model.puterId,
+      storageId,
+      name: model.name || id,
+    });
   }
 
-  const id = String(selected.id || selected.puterId);
-  const storageId = id.startsWith("google/") ? id : "google/" + id.replace(/^.*\//, "");
-  return {
-    puterId: selected.puterId,
-    storageId,
-    name: selected.name || id,
-  };
+  if (!resolved.length) {
+    throw new Error("Puter did not return an available Google Gemini chat model for this account. Refresh the page or reconnect Puter, then try again.");
+  }
+  return resolved;
 }
 
 type User = { id: string; email: string; profile: Profile; onboarding?: { completed?: boolean } };
@@ -402,28 +415,42 @@ function App() {
       ];
       let activeModelId = "google/gemini";
       const answer = await withPuterRequestGuard(async () => {
-        const selectedModel = await resolveGoogleModel(p);
-        activeModelId = selectedModel.storageId;
-        const stream = await p.ai.chat(promptMessages, false, {
-          // The catalogue's puterId pins the request to the exact Google-serving
-          // service that advertises this model; no other provider is permitted.
-          model: selectedModel.puterId,
-          fallback: false,
-          stream: true,
-          temperature: 0.78,
-          max_tokens: 560,
-        });
-        let generated = "";
-        for await (const part of stream) {
-          if (part.type === "error") throw new Error(part.message || "Gemini returned a streaming error.");
-          if (part.type === "text" && part.text) {
-            generated += part.text;
-            setStreamingText(generated);
+        const googleModels = await resolveGoogleModels(p);
+        let lastRoutingError: Error | null = null;
+
+        for (const selectedModel of googleModels) {
+          let generated = "";
+          try {
+            const stream = await p.ai.chat(promptMessages, false, {
+              // The catalogue's puterId pins this request to the Google-serving
+              // service that advertises the model. Puter cross-provider fallback
+              // stays disabled; retries below only use this Google catalogue.
+              model: selectedModel.puterId,
+              fallback: false,
+              stream: true,
+              temperature: 0.78,
+              max_tokens: 560,
+            });
+            for await (const part of stream) {
+              if (part.type === "error") throw new Error(part.message || "Gemini returned a streaming error.");
+              if (part.type === "text" && part.text) {
+                generated += part.text;
+                setStreamingText(generated);
+              }
+            }
+            const result = generated.trim();
+            if (!result) throw new Error("Gemini returned an empty response. Please try again.");
+            activeModelId = selectedModel.storageId;
+            return result;
+          } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            const isModelRoutingError = /(not served by provider|model.*(?:not served|not found|not available)|unknown model|unsupported model)/i.test(message);
+            if (!isModelRoutingError || generated.length > 0) throw error;
+            lastRoutingError = error instanceof Error ? error : new Error(message);
           }
         }
-        const result = generated.trim();
-        if (!result) throw new Error("Gemini returned an empty response. Please try again.");
-        return result;
+
+        throw lastRoutingError || new Error("No currently served Google Gemini model was available to this Puter account.");
       });
       const completed = await api<{ assistantMessage: { id: string; text: string; time: string } }>("/puter-chat/complete", {
         method: "POST",
