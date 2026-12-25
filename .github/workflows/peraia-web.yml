@@ -2,9 +2,9 @@ name: Peraia web-first checks
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, feature/single-peraia-account]
   push:
-    branches: [feature/web-puter-gemini25, feature/single-peraia-account, feature/reference-auth-chat-design]
+    branches: [feature/web-puter-gemini25, feature/single-peraia-account, feature/reference-auth-chat-design, fix/restore-puter-gemini-chat]
   workflow_dispatch:
     inputs:
       production_smoke:
