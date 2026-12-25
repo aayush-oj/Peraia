@@ -400,10 +400,10 @@ function App() {
           content: String(item.text || item.content || ""),
         })),
       ];
-      let activeModel: ResolvedGoogleModel | null = null;
+      let activeModelId = "google/gemini";
       const answer = await withPuterRequestGuard(async () => {
         const selectedModel = await resolveGoogleModel(p);
-        activeModel = selectedModel;
+        activeModelId = selectedModel.storageId;
         const stream = await p.ai.chat(promptMessages, false, {
           // The catalogue's puterId pins the request to the exact Google-serving
           // service that advertises this model; no other provider is permitted.
@@ -431,7 +431,7 @@ function App() {
           conversationId: prepared.conversation.id,
           userMessageId: prepared.userMessageId,
           reply: answer,
-          model: activeModel?.storageId || "google/gemini",
+          model: activeModelId,
         }),
       });
       const userRow: Message = { ...localUser, id: prepared.userMessageId };
@@ -440,7 +440,7 @@ function App() {
         role: "peraia",
         text: completed.assistantMessage.text,
         time: completed.assistantMessage.time,
-        provider: activeModel?.storageId || MODEL_LABEL,
+        provider: activeModelId || MODEL_LABEL,
       };
       setMessages(current => [...current.filter(m => m.id !== localUser.id), userRow, assistantRow]);
       setMemories((await api<{ memories: Memory[] }>("/memory")).memories || []);
