@@ -18,6 +18,7 @@ const notificationRoutes = require('./routes/notifications');
 const chatRoutes = require('./routes/chat');
 const trainingRoutes = require('./routes/training');
 const puterLinkRoutes = require('./routes/puterLink');
+const puterChatRoutes = require('./routes/puterChat');
 const { runWorker } = require('./notifications/service');
 const { evaluateUser } = require('./proactive/engine');
 const { scheduleNotification } = require('./notifications/service');
@@ -65,6 +66,7 @@ function createApp() {
   app.use('/chat', chatRoutes);
   app.use('/training', trainingRoutes);
   app.use('/puter-link', puterLinkRoutes);
+  app.use('/puter-chat', puterChatRoutes);
   app.use('/check-in', checkinRoutes);
   app.use('/relationship', relationshipRoutes);
   app.use('/settings', settingsRoutes);
