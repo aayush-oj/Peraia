@@ -1,0 +1,29 @@
+services:
+  - type: web
+    name: peraia-api-mvp
+    runtime: node
+    plan: 0.5c-512mb
+    region: singapore
+    rootDir: server
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /health
+    autoDeploy: true
+    maxShutdownDelaySeconds: 120
+    disk:
+      name: peraia-sqlite-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: SQLITE_PATH
+        value: /var/data/peraia.sqlite
+      - key: AUTH_SECRET
+        generateValue: true
+      - key: WEB_ORIGINS
+        value: https://peraia-mvp.vercel.app,https://peraia-mvp-git-feature-web-puter-gemini25-jojha458-2097.vercel.app,https://peraia-mvp-jojha458-2097.vercel.app
+      - key: PERAIA_COOKIE_SAME_SITE
+        value: lax
+      - key: PROACTIVE_BATCH_SIZE
+        value: "100"
