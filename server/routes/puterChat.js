@@ -182,9 +182,13 @@ router.post('/complete', async (req, res) => {
     const emotion = legacyEmotion(messageEmotion);
     const safety = await assessOutput({ userId, conversationId, text: reply, risk: 'low' });
     const finalReply = safety.safe ? reply : safeFallback(profile.name || 'there');
-    const assistant = await saveMessage(userId, conversationId, 'assistant', finalReply, emotion, MODEL_ID, {
+    const requestedModel = String(req.body?.model || MODEL_ID).trim().slice(0, 160);
+    const modelId = /^google\/(?:gemini|gemma)-[a-z0-9.-]+$/i.test(requestedModel)
+      ? requestedModel
+      : MODEL_ID;
+    const assistant = await saveMessage(userId, conversationId, 'assistant', finalReply, emotion, modelId, {
       source: 'puter-browser',
-      model: MODEL_ID,
+      model: modelId,
       promptVersion: PROMPT_VERSION,
       replyToMessageId: String(userMessageId),
     });
@@ -200,12 +204,12 @@ router.post('/complete', async (req, res) => {
         `INSERT INTO training_records(user_id,conversation_id,user_message_id,assistant_message_id,user_text,assistant_text,model,prompt_version,consent_version,created_at)
          VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(assistant_message_id) DO NOTHING`,
         userId, conversationId, userMessageId, assistant.id, userMessage.text, finalReply,
-        MODEL_ID, PROMPT_VERSION, 'explicit-opt-in-v1', new Date().toISOString(),
+        modelId, PROMPT_VERSION, 'explicit-opt-in-v1', new Date().toISOString(),
       );
     }
     return res.json({
       assistantMessage: { id: String(assistant.id), text: finalReply, time: assistant.created_at },
-      model: MODEL_ID,
+      model: modelId,
     });
   } catch (error) {
     console.error('Puter chat completion error:', error);
